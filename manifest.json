@@ -2,29 +2,37 @@
   "schemaVersion": 1,
   "id": "silvaio.gamemode",
   "name": "Game Mode Switcher",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "author": "silvaio",
   "license": "MIT",
   "homepage": "https://github.com/silvaio/gamemode-switcher",
-  "description": "One-click Game Mode for Omarchy: optimize Hyprland, silence the desktop, and optionally launch Steam in Gamescope / Big Picture.",
+  "description": "One-click Game Mode for Omarchy: lock compositor shortcuts, optimize Hyprland, silence the desktop, and optionally launch Steam in Gamescope / Big Picture.",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
     "displayName": "Game Mode",
-    "description": "Gamepad chip in the bar; click to enter or exit Game Mode",
+    "description": "Gamepad chip in the bar; click to enter or leave Game Mode, right-click for settings",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
-      "steamGamescope": false
+      "steamGamescope": false,
+      "lockKeys": true
     },
     "schema": [
       {
+        "key": "lockKeys",
+        "type": "boolean",
+        "label": "Lock system keys",
+        "description": "While Game Mode is on, suppress Hyprland Super binds and Alt+Tab so they do not steal input from games. Workspace switching (Super+1–10) and universal copy/paste/cut (Super+C/V/X) stay available. The gamepad chip and Super+Ctrl+G still exit Game Mode.",
+        "defaultValue": true
+      },
+      {
         "key": "steamGamescope",
         "type": "boolean",
-        "label": "Launch Steam in Gamescope / Big Picture",
+        "label": "Steam session",
         "description": "When entering Game Mode, start Steam's Deck UI in Gamescope, or Big Picture if Gamescope is missing. Steam is fullscreened for the session, then returned to its previous workspace and layout. Leaving Big Picture or quitting Steam restores the desktop.",
         "defaultValue": false
       }

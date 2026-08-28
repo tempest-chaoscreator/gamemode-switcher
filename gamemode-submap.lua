@@ -1,0 +1,135 @@
+-- Runtime Hyprland submap for silvaio.gamemode.
+-- Loaded via: hyprctl eval "dofile([[this file]]); silvaio_gamemode_keys('on'|'off')"
+--
+-- Only binds listed here fire while Game Mode is on. Everything else, including
+-- Super+Space / Super+W / Super+F, is passed through to the focused window.
+
+local SUBMAP = "silvaio-gamemode"
+
+local function send_shortcut_once(mods, key)
+  return function()
+    hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = key, state = "down" }))
+    hl.timer(function()
+      hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = key, state = "up" }))
+    end, { timeout = 50, type = "oneshot" })
+  end
+end
+
+local function active_window_is_terminal()
+  local window = hl.get_active_window()
+  if not window then
+    return false
+  end
+
+  for _, tag in ipairs(window.tags or {}) do
+    if tag:gsub("%*$", "") == "terminal" then
+      return true
+    end
+  end
+
+  return false
+end
+
+local function universal_clipboard_shortcut(default_mods, default_key, terminal_mods, terminal_key)
+  return function()
+    if active_window_is_terminal() then
+      send_shortcut_once(terminal_mods, terminal_key)()
+    else
+      send_shortcut_once(default_mods, default_key)()
+    end
+  end
+end
+
+local function cmd(keys, description, command, opts)
+  opts = opts or {}
+  if description then
+    opts.description = description
+  end
+  hl.bind(keys, hl.dsp.exec_cmd(command), opts)
+end
+
+local function define()
+  hl.define_submap(SUBMAP, function()
+    cmd("SUPER + CTRL + G", "Toggle Game Mode", "omarchy-shell silvaio.gamemode toggleMode")
+    cmd("SUPER + ALT + G", "Toggle Game Mode", "omarchy-shell silvaio.gamemode toggleMode")
+    cmd("SUPER + CTRL + L", "Lock system", "omarchy-system-lock")
+
+    for workspace = 1, 10 do
+      local key = "code:" .. tostring(workspace + 9)
+      hl.bind(
+        "SUPER + " .. key,
+        hl.dsp.focus({ workspace = tostring(workspace) }),
+        { description = "Switch to workspace " .. workspace }
+      )
+    end
+
+    hl.bind("SUPER + C", universal_clipboard_shortcut("CTRL", "C", "CTRL", "Insert"), { description = "Universal copy" })
+    hl.bind("SUPER + V", universal_clipboard_shortcut("CTRL", "V", "SHIFT", "Insert"), { description = "Universal paste" })
+    hl.bind("SUPER + X", send_shortcut_once("CTRL", "X"), { description = "Universal cut" })
+
+    hl.bind("ALT + TAB", hl.dsp.no_op(), { description = "Trap Alt+Tab" })
+    hl.bind("ALT + SHIFT + TAB", hl.dsp.no_op(), { description = "Trap Alt+Shift+Tab" })
+
+    cmd("PRINT", "Screenshot", "omarchy-capture-screenshot")
+
+    cmd("XF86AudioRaiseVolume", "Volume up", "omarchy-audio-output-volume raise", { locked = true, repeating = true })
+    cmd("XF86AudioLowerVolume", "Volume down", "omarchy-audio-output-volume lower", { locked = true, repeating = true })
+    cmd("XF86AudioMute", "Mute", "omarchy-audio-output-volume mute-toggle", { locked = true })
+    cmd("XF86AudioMicMute", "Mute microphone", "omarchy-audio-input-mute", { locked = true })
+    cmd("XF86MonBrightnessUp", "Brightness up", "omarchy-brightness-display +5%", { locked = true, repeating = true })
+    cmd("XF86MonBrightnessDown", "Brightness down", "omarchy-brightness-display 5%-", { locked = true, repeating = true })
+    cmd("SHIFT + XF86MonBrightnessUp", "Brightness maximum", "omarchy-brightness-display 100%", { locked = true, repeating = true })
+    cmd("SHIFT + XF86MonBrightnessDown", "Brightness minimum", "omarchy-brightness-display 1%", { locked = true, repeating = true })
+    cmd("XF86KbdBrightnessUp", "Keyboard brightness up", "omarchy-brightness-keyboard up", { locked = true, repeating = true })
+    cmd("XF86KbdBrightnessDown", "Keyboard brightness down", "omarchy-brightness-keyboard down", { locked = true, repeating = true })
+    cmd("XF86KbdLightOnOff", "Keyboard backlight cycle", "omarchy-brightness-keyboard cycle", { locked = true })
+    cmd("XF86TouchpadToggle", "Toggle touchpad", "omarchy-toggle-touchpad", { locked = true })
+    cmd("XF86TouchpadOn", "Enable touchpad", "omarchy-toggle-touchpad on", { locked = true })
+    cmd("XF86TouchpadOff", "Disable touchpad", "omarchy-toggle-touchpad off", { locked = true })
+    cmd("ALT + XF86AudioRaiseVolume", "Volume up precise", "omarchy-audio-output-volume +1", { locked = true, repeating = true })
+    cmd("ALT + XF86AudioLowerVolume", "Volume down precise", "omarchy-audio-output-volume -1", { locked = true, repeating = true })
+    cmd("ALT + XF86MonBrightnessUp", "Brightness up precise", "omarchy-brightness-display +1%", { locked = true, repeating = true })
+    cmd("ALT + XF86MonBrightnessDown", "Brightness down precise", "omarchy-brightness-display 1%-", { locked = true, repeating = true })
+    cmd("XF86AudioNext", "Next track", "omarchy-shell media next", { locked = true })
+    cmd("ALT + XF86AudioPlay", "Next track", "omarchy-shell media next", { locked = true })
+    cmd("XF86AudioPause", "Pause", "omarchy-shell media playPause", { locked = true })
+    cmd("XF86AudioPlay", "Play", "omarchy-shell media playPause", { locked = true })
+    cmd("XF86AudioPrev", "Previous track", "omarchy-shell media previous", { locked = true })
+    cmd("ALT + SHIFT + XF86AudioPlay", "Previous track", "omarchy-shell media previous", { locked = true })
+    cmd("XF86Eject", "Eject media", "eject", { locked = true })
+    cmd("SHIFT + XF86AudioMute", "Switch audio output", "omarchy-audio-output-switch", { locked = true })
+    cmd("SHIFT + XF86AudioPause", "Switch media source", "omarchy-audio-source-switch", { locked = true })
+    cmd("SHIFT + XF86AudioPlay", "Switch media source", "omarchy-audio-source-switch", { locked = true })
+
+    cmd("XF86PowerOff", "Power menu", "omarchy-menu toggle system", { locked = true })
+    cmd("switch:on:Lid Switch", nil, "omarchy-system-lid-close", { locked = true })
+    cmd("switch:off:Lid Switch", nil, "omarchy-hyprland-monitor-clamshell", { locked = true })
+  end)
+end
+
+if not _G._silvaio_gamemode_reload_hook then
+  _G._silvaio_gamemode_reload_hook = hl.on("config.reloaded", function()
+    _G._silvaio_gamemode_submap_ready = false
+    local path = (os.getenv("HOME") or "") .. "/.local/state/omarchy/gamemode/active"
+    local file = io.open(path)
+    if file then
+      file:close()
+      silvaio_gamemode_keys("on")
+    end
+  end)
+end
+
+function silvaio_gamemode_keys(action)
+  if action == "on" then
+    -- Dispatching into a missing submap aborts the eval (not a pcall-able Lua
+    -- error), so always define first. Redefining would duplicate binds.
+    if not _G._silvaio_gamemode_submap_ready then
+      define()
+      _G._silvaio_gamemode_submap_ready = true
+    end
+    hl.dispatch(hl.dsp.submap(SUBMAP))
+    return
+  end
+
+  hl.dispatch(hl.dsp.submap("reset"))
+end

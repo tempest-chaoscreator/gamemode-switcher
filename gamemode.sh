@@ -6,10 +6,13 @@
 set -u
 
 SELF="$(readlink -f "$0")"
+PLUGIN_DIR="$(dirname "$SELF")"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/gamemode"
 ACTIVE_FLAG="$STATE_DIR/active"
 RESTORE="$STATE_DIR/restore.json"
 STEAM_WINDOW="$STATE_DIR/steam-window.json"
+SUBMAP_LUA="$PLUGIN_DIR/gamemode-submap.lua"
+SUBMAP_NAME="silvaio-gamemode"
 
 mkdir -p "$STATE_DIR"
 
@@ -67,10 +70,105 @@ hypr_value() {
   ' <<<"$raw" 2>/dev/null || true
 }
 
-hypr_set() {
+# Hyprland 0.55+ (Lua config) rejects `hyprctl keyword`. Set via hl.config instead.
+hypr_eval() {
+  local out
+  out="$(hyprctl eval "$1" 2>&1)" || return 1
+  case "$out" in
+    error:*|*": error "*) return 1 ;;
+  esac
+  return 0
+}
+
+hypr_lua_gap() {
+  local val="$1"
+  local -a g=()
+  read -ra g <<<"$val"
+  local part
+  for part in "${g[@]}"; do
+    [[ "$part" =~ ^-?[0-9]+([.][0-9]+)?$ ]] || { echo ""; return; }
+  done
+  case ${#g[@]} in
+    1) printf '%s\n' "${g[0]}" ;;
+    2) printf '{ top = %s, right = %s, bottom = %s, left = %s }\n' "${g[0]}" "${g[1]}" "${g[0]}" "${g[1]}" ;;
+    3) printf '{ top = %s, right = %s, bottom = %s, left = %s }\n' "${g[0]}" "${g[1]}" "${g[2]}" "${g[1]}" ;;
+    4) printf '{ top = %s, right = %s, bottom = %s, left = %s }\n' "${g[0]}" "${g[1]}" "${g[2]}" "${g[3]}" ;;
+    *) echo "" ;;
+  esac
+}
+
+hypr_lua_literal() {
   local opt="$1" val="$2"
+  case "$opt" in
+    *:enabled)
+      case "$val" in
+        1|true|TRUE) echo true ;;
+        0|false|FALSE) echo false ;;
+        *) echo "" ;;
+      esac
+      ;;
+    *gaps_in|*gaps_out) hypr_lua_gap "$val" ;;
+    *)
+      if [[ "$val" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; then
+        printf '%s\n' "$val"
+      else
+        echo ""
+      fi
+      ;;
+  esac
+}
+
+hypr_lua_config() {
+  local opt="$1" lit="$2" acc
+  acc="$lit"
+  local rest="$opt"
+  local -a keys=()
+  while [[ "$rest" == *:* ]]; do
+    keys+=("${rest%%:*}")
+    rest="${rest#*:}"
+  done
+  keys+=("$rest")
+  local i
+  for (( i=${#keys[@]}-1; i>=0; i-- )); do
+    acc="{ ${keys[i]} = ${acc} }"
+  done
+  printf '%s\n' "$acc"
+}
+
+hypr_set() {
+  local opt="$1" val="$2" lit cfg
   [[ -n "$val" ]] || return 0
+  lit="$(hypr_lua_literal "$opt" "$val")"
+  if [[ -n "$lit" ]]; then
+    cfg="$(hypr_lua_config "$opt" "$lit")"
+    hypr_eval "hl.config(${cfg})" && return 0
+  fi
+  # hyprlang sessions still accept keyword.
   hyprctl keyword "$opt" "$val" >/dev/null 2>&1 || true
+}
+
+hypr_submap() {
+  hyprctl submap 2>/dev/null | tr -d '[:space:]'
+}
+
+keys_locked() {
+  hypr_available || return 1
+  [[ "$(hypr_submap)" == "$SUBMAP_NAME" ]]
+}
+
+enter_key_lock() {
+  hypr_available || return 0
+  [[ -f "$SUBMAP_LUA" ]] || return 0
+  hyprctl eval "dofile([[${SUBMAP_LUA}]]); silvaio_gamemode_keys('on')" >/dev/null 2>&1 || true
+}
+
+exit_key_lock() {
+  hypr_available || return 0
+  [[ -f "$SUBMAP_LUA" ]] || {
+    hyprctl eval 'hl.dispatch(hl.dsp.submap("reset"))' >/dev/null 2>&1 || true
+    return 0
+  }
+  hyprctl eval "dofile([[${SUBMAP_LUA}]]); silvaio_gamemode_keys('off')" >/dev/null 2>&1 || true
 }
 
 power_profile() {
@@ -395,14 +493,27 @@ apply_gaming() {
   set_power_profile performance
 
   if hypr_available; then
-    hyprctl --batch "\
-      keyword animations:enabled 0;\
-      keyword decoration:blur:enabled 0;\
-      keyword decoration:shadow:enabled 0;\
-      keyword general:gaps_in 0;\
-      keyword general:gaps_out 0;\
-      keyword general:border_size 1;\
-      keyword decoration:rounding 0" >/dev/null 2>&1 || true
+    hypr_eval 'hl.config({
+      animations = { enabled = false },
+      decoration = {
+        blur = { enabled = false },
+        shadow = { enabled = false },
+        rounding = 0
+      },
+      general = {
+        gaps_in = 0,
+        gaps_out = 0,
+        border_size = 1
+      }
+    })' || {
+      hypr_set animations:enabled 0
+      hypr_set decoration:blur:enabled 0
+      hypr_set decoration:shadow:enabled 0
+      hypr_set general:gaps_in 0
+      hypr_set general:gaps_out 0
+      hypr_set general:border_size 1
+      hypr_set decoration:rounding 0
+    }
   fi
 }
 
@@ -440,11 +551,13 @@ restore_desktop() {
 }
 
 cmd_enter() {
-  local steam_gamescope=false
+  local steam_gamescope=false do_lock_keys=true
   for arg in "$@"; do
     case "$arg" in
       --steam-gamescope) steam_gamescope=true ;;
       --no-steam) steam_gamescope=false ;;
+      --lock-keys) do_lock_keys=true ;;
+      --no-lock-keys) do_lock_keys=false ;;
     esac
   done
 
@@ -462,6 +575,9 @@ cmd_enter() {
 
   snapshot
   apply_gaming
+  if $do_lock_keys; then
+    enter_key_lock
+  fi
   touch "$ACTIVE_FLAG"
 
   if $steam_gamescope; then
@@ -534,6 +650,7 @@ restore_steam_desktop_window() {
 }
 
 cmd_exit() {
+  exit_key_lock
   restore_steam_desktop_window
   if [[ -f "$RESTORE" ]]; then
     restore_desktop
@@ -550,7 +667,19 @@ cmd_status() {
     --argjson active "$([[ -f "$ACTIVE_FLAG" ]] && echo true || echo false)" \
     --argjson steam "$(steam_available && echo true || echo false)" \
     --argjson gamescope "$(gamescope_available && echo true || echo false)" \
-    '{active: $active, steam: $steam, gamescope: $gamescope}'
+    --argjson keysLocked "$(keys_locked && echo true || echo false)" \
+    '{active: $active, steam: $steam, gamescope: $gamescope, keysLocked: $keysLocked}'
+}
+
+cmd_keys() {
+  case "${1:-}" in
+    on) enter_key_lock ;;
+    off) exit_key_lock ;;
+    *)
+      echo "Usage: gamemode.sh keys on|off" >&2
+      return 1
+      ;;
+  esac
 }
 
 cmd_launchers() {
@@ -630,11 +759,12 @@ case "${1:-}" in
   enter) shift; cmd_enter "$@" ;;
   exit) cmd_exit ;;
   status) cmd_status ;;
+  keys) shift; cmd_keys "$@" ;;
   launchers) cmd_launchers ;;
   launch) shift; cmd_launch "$@" ;;
   wait-steam-session) cmd_wait_steam_session ;;
   *)
-    echo "Usage: gamemode.sh enter [--steam-gamescope] | exit | status | launchers | launch <id>" >&2
+    echo "Usage: gamemode.sh enter [--steam-gamescope] [--no-lock-keys] | exit | status | keys on|off | launchers | launch <id>" >&2
     exit 1
     ;;
 esac

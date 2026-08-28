@@ -25,6 +25,11 @@ Panel {
   }
 
   readonly property bool steamGamescope: truthy(setting("steamGamescope", false))
+  readonly property bool lockKeys: {
+    var value = setting("lockKeys", true)
+    if (value === undefined || value === null || value === "") return true
+    return truthy(value)
+  }
 
   function open() {
     root.controller.show()
@@ -61,6 +66,12 @@ Panel {
     persistSettings({ steamGamescope: !!on })
   }
 
+  function setLockKeys(on) {
+    persistSettings({ lockKeys: !!on })
+    if (root.gameModeActive && hostWidget && hostWidget.applyLockKeys)
+      hostWidget.applyLockKeys(on)
+  }
+
   function setGameMode(on) {
     if (hostWidget && hostWidget.setGameMode) hostWidget.setGameMode(on)
     if (on) root.close()
@@ -72,10 +83,10 @@ Panel {
 
   readonly property string steamDescription: {
     if (root.gamescopeInstalled && root.steamInstalled)
-      return "Enter starts Steam's Deck UI. Quit Steam to restore the desktop."
+      return "Enter starts Steam's Deck UI in Gamescope. Leave Game Mode or quit Steam to restore the desktop."
     if (root.steamInstalled)
-      return "Enter starts Steam Big Picture. Quit Steam to restore the desktop."
-    return "Install Steam from Omarchy → Gaming. Quit Steam to restore the desktop."
+      return "Enter starts Steam Big Picture. Leave Game Mode or quit Steam to restore the desktop."
+    return "Install Steam from Omarchy → Gaming. Leave Game Mode or quit Steam to restore the desktop."
   }
 
   KeyboardPanel {
@@ -138,6 +149,17 @@ Panel {
             fontFamily: root.fontFamily
           }
 
+          Toggle {
+            width: parent.width
+            label: "Lock system keys"
+            description: "Block Super shortcuts and Alt+Tab so they don't pull you out of the game. Workspaces 1–10 and copy/paste/cut stay available."
+            checked: root.lockKeys
+            foreground: root.foreground
+            accent: Color.accent
+            fontFamily: root.fontFamily
+            onClicked: root.setLockKeys(!root.lockKeys)
+          }
+
           Row {
             width: parent.width
             spacing: Style.space(20)
@@ -174,7 +196,7 @@ Panel {
 
           Toggle {
             width: parent.width
-            label: "Gamescope session"
+            label: "Steam session"
             description: root.steamDescription
             checked: root.steamGamescope
             foreground: root.foreground

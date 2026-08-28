@@ -15,6 +15,11 @@ BarWidget {
   }
 
   readonly property bool steamGamescope: truthy(setting("steamGamescope", false))
+  readonly property bool lockKeys: {
+    var value = setting("lockKeys", true)
+    if (value === undefined || value === null || value === "") return true
+    return truthy(value)
+  }
 
   property bool gameModeActive: false
   property bool steamInstalled: false
@@ -82,6 +87,7 @@ BarWidget {
   function enterGameMode() {
     var args = ["bash", root.helperPath, "enter"]
     if (root.steamGamescope) args.push("--steam-gamescope")
+    if (!root.lockKeys) args.push("--no-lock-keys")
     Quickshell.execDetached(args)
     Qt.callLater(root.refresh)
   }
@@ -94,6 +100,11 @@ BarWidget {
   function setGameMode(on) {
     if (on) root.enterGameMode()
     else root.exitGameMode()
+  }
+
+  function applyLockKeys(on) {
+    Quickshell.execDetached(["bash", root.helperPath, "keys", on ? "on" : "off"])
+    Qt.callLater(root.refresh)
   }
 
   function launch(id) {
@@ -163,7 +174,16 @@ BarWidget {
     text: root.icon
     active: root.gameModeActive
     activeColor: Color.accent
-    tooltipText: root.gameModeActive ? "Game Mode on — click to manage" : "Game Mode"
-    onPressed: function(b) { root.toggle() }
+    tooltipText: root.gameModeActive
+      ? "Click to leave Game Mode — right-click for settings"
+      : "Click to enter Game Mode — right-click for settings"
+    onPressed: function(b) {
+      if (b === Qt.RightButton) {
+        root.toggle()
+        return
+      }
+      if (root.opened) root.close()
+      root.setGameMode(!root.gameModeActive)
+    }
   }
 }
