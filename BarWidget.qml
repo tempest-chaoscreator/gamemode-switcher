@@ -60,8 +60,8 @@ BarWidget {
   }
 
   // One widget is created per monitor, and each one sees the state change.
-  // The alert belongs on the screen being looked at, once.
-  function ownsOsd() {
+  // The alert and the play-time watcher belong on the screen being looked at.
+  readonly property bool ownsFocusedScreen: {
     var window = root.QsWindow.window
     var screen = window ? window.screen : null
     var monitor = screen ? Hyprland.monitorFor(screen) : null
@@ -71,6 +71,15 @@ BarWidget {
     var items = root.bar && typeof root.bar.moduleWidgets === "function"
       ? root.bar.moduleWidgets(root.moduleName) : [root]
     return !items.length || items[0] === root
+  }
+
+  function ownsOsd() {
+    return root.ownsFocusedScreen
+  }
+
+  function ensureWatch() {
+    if (!root.gameModeActive || !root.ownsFocusedScreen) return
+    Quickshell.execDetached(["bash", root.helperPath, "ensure-watch"])
   }
 
   function showModeOsd(on) {
@@ -124,6 +133,14 @@ BarWidget {
 
   onBarChanged: injectPanel()
   onSettingsChanged: injectPanel()
+
+  Timer {
+    interval: 60000
+    repeat: true
+    running: root.gameModeActive && root.ownsFocusedScreen
+    triggeredOnStart: true
+    onTriggered: root.ensureWatch()
+  }
 
   Process {
     id: statusProbe

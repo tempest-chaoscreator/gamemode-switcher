@@ -209,6 +209,15 @@ Panel {
           }
         }
 
+        PlayTime {
+          width: parent.width
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          accent: Color.accent
+          opened: root.opened
+          logPath: hostWidget && hostWidget.stateDir ? hostWidget.stateDir + "/playtime.json" : ""
+        }
+
         PanelSeparator { foreground: root.foreground }
 
         Column {

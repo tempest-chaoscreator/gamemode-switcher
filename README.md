@@ -32,6 +32,14 @@ Entering Game Mode shows a bottom-center alert, in the same place as the microph
 
 The chip uses `nf-md-microsoft_xbox_controller` in the theme accent while Game Mode is on, and `nf-md-microsoft_xbox_controller_off` while it is off.
 
+## Play time
+
+While Game Mode is on, time in a focused game is written to `~/.local/state/omarchy/gamemode/playtime.json` on this machine. A game is a Steam app (`steam_app_*`) or a native class or title from `~/.config/hypr/windows.lua`. The Steam client itself is not counted.
+
+The chip opens on the last 7 days. `Day`, `Week`, and `Total` switch the page. `<` and `>` move one day, one week, or one month. A day on the week chart or the heatmap opens that day. The three pages share one height, so the chip stays put while you move through the log.
+
+The watcher follows Hyprland's focus socket. It is niced, uses idle disk priority, and saves about once a minute. It does not run inside the game.
+
 ## Key lock
 
 On by default. Entering Game Mode switches Hyprland into a `tempest-gamemode` submap so desktop Super binds and Alt+Tab stop stealing keys from the game.
@@ -57,7 +65,7 @@ Do not add a personal `gamemode` submap in `bindings.lua`. It fights this one.
 
 ## Dependencies
 
-Ships with Omarchy: `hyprctl`, `jq`, and usually `powerprofilesctl`.
+Ships with Omarchy: `hyprctl`, `jq`, `python3`, and usually `powerprofilesctl`.
 
 ## Remove
 

@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "id": "tempest.gamemode",
   "name": "Game Mode",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "Tempest",
   "license": "MIT",
   "homepage": "https://github.com/tempest-chaoscreator/gamemode-switcher",
-  "description": "One-click Game Mode for this desk: lock compositor shortcuts, optimize Hyprland, and silence the desktop.",
+  "description": "One-click Game Mode for this desk: lock compositor shortcuts, optimize Hyprland, silence the desktop, and log play time.",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "BarWidget.qml"

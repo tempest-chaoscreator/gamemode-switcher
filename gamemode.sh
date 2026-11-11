@@ -10,9 +10,10 @@ set -u
 
 SELF="$(readlink -f "$0")"
 PLUGIN_DIR="$(dirname "$SELF")"
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/gamemode"
+STATE_DIR="${GAMEMODE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/gamemode}"
 ACTIVE_FLAG="$STATE_DIR/active"
 RESTORE="$STATE_DIR/restore.json"
+PLAYTIME_PID="$STATE_DIR/playtime.pid"
 SUBMAP_LUA="$PLUGIN_DIR/gamemode-submap.lua"
 SUBMAP_NAME="tempest-gamemode"
 
@@ -308,6 +309,38 @@ restore_desktop() {
   rm -f "$RESTORE"
 }
 
+playtime_running() {
+  local pid
+  [[ -f "$PLAYTIME_PID" ]] || return 1
+  pid="$(cat "$PLAYTIME_PID" 2>/dev/null || true)"
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+start_playtime() {
+  [[ -f "$ACTIVE_FLAG" ]] || return 0
+  [[ -f "$PLUGIN_DIR/playtime.py" ]] || return 0
+  playtime_running && return 0
+  : > "$STATE_DIR/playtime.err"
+  # setsid detaches the watcher from this script. nice and idle I/O keep it
+  # behind the game. The python process takes the lock and writes the pid.
+  PLAYTIME_STATE_DIR="$STATE_DIR" \
+    setsid -f nice -n 19 ionice -c 3 \
+    python3 "$PLUGIN_DIR/playtime.py" >>"$STATE_DIR/playtime.err" 2>&1 < /dev/null || true
+}
+
+stop_playtime() {
+  local pid i
+  playtime_running || return 0
+  pid="$(cat "$PLAYTIME_PID" 2>/dev/null || true)"
+  [[ -n "$pid" ]] || return 0
+  kill -TERM "$pid" 2>/dev/null || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+}
+
 cmd_enter() {
   local do_lock_keys=true
   for arg in "$@"; do
@@ -317,19 +350,20 @@ cmd_enter() {
     esac
   done
 
-  if [[ -f "$ACTIVE_FLAG" ]]; then
-    return 0
+  if [[ ! -f "$ACTIVE_FLAG" ]]; then
+    snapshot
+    apply_gaming
+    if $do_lock_keys; then
+      enter_key_lock
+    fi
+    touch "$ACTIVE_FLAG"
   fi
-
-  snapshot
-  apply_gaming
-  if $do_lock_keys; then
-    enter_key_lock
-  fi
-  touch "$ACTIVE_FLAG"
+  start_playtime
 }
 
 cmd_exit() {
+  # Flush the open slice before the active flag disappears.
+  stop_playtime
   exit_key_lock
   if [[ -f "$RESTORE" ]]; then
     restore_desktop
@@ -338,6 +372,11 @@ cmd_exit() {
     set_bar_hidden false
   fi
   rm -f "$ACTIVE_FLAG" "$RESTORE"
+}
+
+cmd_ensure_watch() {
+  [[ -f "$ACTIVE_FLAG" ]] || return 0
+  start_playtime
 }
 
 cmd_status() {
@@ -363,8 +402,9 @@ case "${1:-}" in
   exit) cmd_exit ;;
   status) cmd_status ;;
   keys) shift; cmd_keys "$@" ;;
+  ensure-watch) cmd_ensure_watch ;;
   *)
-    echo "Usage: gamemode.sh enter [--no-lock-keys] | exit | status | keys on|off" >&2
+    echo "Usage: gamemode.sh enter [--no-lock-keys] | exit | status | keys on|off | ensure-watch" >&2
     exit 1
     ;;
 esac
