@@ -5,7 +5,7 @@ import qs.Ui
 
 Panel {
   id: root
-  moduleName: "silvaio.gamemode"
+  moduleName: "tempest.gamemode"
   manageIpc: false
 
   property var anchorItem: null
@@ -13,18 +13,14 @@ Panel {
   readonly property var barIdentity: hostWidget || root
 
   readonly property color foreground: bar ? bar.barForeground : Color.foreground
-  readonly property color dim: Qt.darker(foreground, 1.45)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property bool gameModeActive: hostWidget && hostWidget.gameModeActive === true
-  readonly property bool steamInstalled: hostWidget && hostWidget.steamInstalled === true
-  readonly property bool gamescopeInstalled: hostWidget && hostWidget.gamescopeInstalled === true
-  readonly property var launchers: hostWidget && hostWidget.launchers ? hostWidget.launchers : []
+
   function truthy(value) {
     return value === true || value === 1 || value === "true" || value === "1"
   }
 
-  readonly property bool steamGamescope: truthy(setting("steamGamescope", false))
   readonly property bool lockKeys: {
     var value = setting("lockKeys", true)
     if (value === undefined || value === null || value === "") return true
@@ -62,10 +58,6 @@ Panel {
       root.bar.shell.updateEntryInline(root.moduleName, entry)
   }
 
-  function setSteamGamescope(on) {
-    persistSettings({ steamGamescope: !!on })
-  }
-
   function setLockKeys(on) {
     persistSettings({ lockKeys: !!on })
     if (root.gameModeActive && hostWidget && hostWidget.applyLockKeys)
@@ -75,18 +67,6 @@ Panel {
   function setGameMode(on) {
     if (hostWidget && hostWidget.setGameMode) hostWidget.setGameMode(on)
     if (on) root.close()
-  }
-
-  function launch(id) {
-    if (hostWidget && hostWidget.launch) hostWidget.launch(id)
-  }
-
-  readonly property string steamDescription: {
-    if (root.gamescopeInstalled && root.steamInstalled)
-      return "Enter starts Steam's Deck UI in Gamescope. Leave Game Mode or quit Steam to restore the desktop."
-    if (root.steamInstalled)
-      return "Enter starts Steam Big Picture. Leave Game Mode or quit Steam to restore the desktop."
-    return "Install Steam from Omarchy → Gaming. Leave Game Mode or quit Steam to restore the desktop."
   }
 
   KeyboardPanel {
@@ -121,8 +101,10 @@ Panel {
           iconOpacity: root.gameModeActive ? 1.0 : 0.7
           iconComponent: Component {
             Text {
-              text: "󰊴"
-              color: root.foreground
+              textFormat: Text.PlainText
+              // nf-md-microsoft_xbox_controller / _off
+              text: root.gameModeActive ? "󰖺" : "󰖻"
+              color: root.gameModeActive ? Color.accent : root.foreground
               font.pixelSize: Style.font.display
               font.family: root.fontFamily
             }
@@ -152,7 +134,7 @@ Panel {
           Toggle {
             width: parent.width
             label: "Lock system keys"
-            description: "Block Super shortcuts and Alt+Tab so they don't pull you out of the game. Workspaces 1–10 and copy/paste/cut stay available."
+            description: "Block Super shortcuts and Alt+Tab so they don't pull you out of the game. Workspaces 1–10, copy/paste/cut, and Super+M stay available. Super+Alt+G leaves Game Mode."
             checked: root.lockKeys
             foreground: root.foreground
             accent: Color.accent
@@ -181,65 +163,6 @@ Panel {
             }
           }
         }
-
-        PanelSeparator { foreground: root.foreground }
-
-        Column {
-          width: parent.width
-          spacing: Style.space(10)
-
-          PanelSectionHeader {
-            text: "STEAM"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          Toggle {
-            width: parent.width
-            label: "Steam session"
-            description: root.steamDescription
-            checked: root.steamGamescope
-            foreground: root.foreground
-            accent: Color.accent
-            fontFamily: root.fontFamily
-            onClicked: root.setSteamGamescope(!root.steamGamescope)
-          }
-        }
-
-        PanelSeparator {
-          visible: root.launchers.length > 0
-          foreground: root.foreground
-        }
-
-        Column {
-          visible: root.launchers.length > 0
-          width: parent.width
-          spacing: Style.space(10)
-
-          PanelSectionHeader {
-            text: "QUICK LAUNCH"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          Flow {
-            width: parent.width
-            spacing: Style.space(8)
-
-            Repeater {
-              model: root.launchers
-
-              Button {
-                required property var modelData
-                text: modelData.name
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                bordered: true
-                onClicked: root.launch(modelData.id)
-              }
-            }
-          }
-        }
       }
     }
   }
@@ -252,6 +175,7 @@ Panel {
     spacing: Style.space(8)
 
     Text {
+      textFormat: Text.PlainText
       text: label
       color: root.foreground
       opacity: 0.6
@@ -265,6 +189,7 @@ Panel {
     }
 
     Text {
+      textFormat: Text.PlainText
       text: value
       color: root.foreground
       font.family: root.fontFamily

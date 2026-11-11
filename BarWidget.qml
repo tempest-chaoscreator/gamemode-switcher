@@ -1,20 +1,22 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import qs.Commons
 import qs.Ui
+import "OsdGate.js" as OsdGate
 
 BarWidget {
   id: root
-  moduleName: "silvaio.gamemode"
+  moduleName: "tempest.gamemode"
 
   readonly property string helperPath: Qt.resolvedUrl("gamemode.sh").toString().replace(/^file:\/\//, "")
   readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/omarchy/gamemode"
+
   function truthy(value) {
     return value === true || value === 1 || value === "true" || value === "1"
   }
 
-  readonly property bool steamGamescope: truthy(setting("steamGamescope", false))
   readonly property bool lockKeys: {
     var value = setting("lockKeys", true)
     if (value === undefined || value === null || value === "") return true
@@ -22,12 +24,12 @@ BarWidget {
   }
 
   property bool gameModeActive: false
-  property bool steamInstalled: false
-  property bool gamescopeInstalled: false
-  property var launchers: []
+  property bool osdArmed: false
 
-  readonly property string icon: "󰊴"
-  readonly property color foreground: bar ? bar.barForeground : Color.foreground
+  // nf-md-microsoft_xbox_controller U+F05BA, nf-md-microsoft_xbox_controller_off U+F05BB
+  readonly property string iconOn: "󰖺"
+  readonly property string iconOff: "󰖻"
+  readonly property string icon: root.gameModeActive ? root.iconOn : root.iconOff
 
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
   readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
@@ -57,36 +59,46 @@ BarWidget {
     if ("hostWidget" in target) target.hostWidget = root
   }
 
+  // One widget is created per monitor, and each one sees the state change.
+  // The alert belongs on the screen being looked at, once.
+  function ownsOsd() {
+    var window = root.QsWindow.window
+    var screen = window ? window.screen : null
+    var monitor = screen ? Hyprland.monitorFor(screen) : null
+    var focused = Hyprland.focusedMonitor
+    if (monitor && focused && monitor.name && focused.name)
+      return monitor.name === focused.name
+    var items = root.bar && typeof root.bar.moduleWidgets === "function"
+      ? root.bar.moduleWidgets(root.moduleName) : [root]
+    return !items.length || items[0] === root
+  }
+
+  function showModeOsd(on) {
+    if (!root.ownsOsd()) return
+    if (!OsdGate.take(on === true)) return
+    if (osdLoader.item) osdLoader.item.show(on)
+  }
+
   function ingestStatus(line) {
     var raw = String(line || "").trim()
     if (!raw) return
     try {
       var parsed = JSON.parse(raw)
-      root.gameModeActive = parsed.active === true
-      root.steamInstalled = parsed.steam === true
-      root.gamescopeInstalled = parsed.gamescope === true
-    } catch (e) {}
-  }
-
-  function ingestLaunchers(line) {
-    var raw = String(line || "").trim()
-    if (!raw) return
-    try {
-      var parsed = JSON.parse(raw)
-      root.launchers = Array.isArray(parsed) ? parsed : []
+      var next = parsed.active === true
+      if (root.osdArmed && next !== root.gameModeActive)
+        root.showModeOsd(next)
+      root.gameModeActive = next
+      root.osdArmed = true
     } catch (e) {}
   }
 
   function refresh() {
     statusProbe.running = false
     statusProbe.running = true
-    launcherProbe.running = false
-    launcherProbe.running = true
   }
 
   function enterGameMode() {
     var args = ["bash", root.helperPath, "enter"]
-    if (root.steamGamescope) args.push("--steam-gamescope")
     if (!root.lockKeys) args.push("--no-lock-keys")
     Quickshell.execDetached(args)
     Qt.callLater(root.refresh)
@@ -107,11 +119,6 @@ BarWidget {
     Qt.callLater(root.refresh)
   }
 
-  function launch(id) {
-    Quickshell.execDetached(["bash", root.helperPath, "launch", String(id)])
-    root.close()
-  }
-
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -124,15 +131,6 @@ BarWidget {
     command: ["bash", root.helperPath, "status"]
     stdout: SplitParser {
       onRead: function(line) { root.ingestStatus(line) }
-    }
-  }
-
-  Process {
-    id: launcherProbe
-    running: true
-    command: ["bash", root.helperPath, "launchers"]
-    stdout: SplitParser {
-      onRead: function(line) { root.ingestLaunchers(line) }
     }
   }
 
@@ -154,8 +152,14 @@ BarWidget {
     }
   }
 
+  Loader {
+    id: osdLoader
+    active: true
+    source: Qt.resolvedUrl("ModeOsd.qml")
+  }
+
   IpcHandler {
-    target: "silvaio.gamemode"
+    target: "tempest.gamemode"
 
     function open(): void { root.open() }
     function close(): void { root.close() }
@@ -175,15 +179,15 @@ BarWidget {
     active: root.gameModeActive
     activeColor: Color.accent
     tooltipText: root.gameModeActive
-      ? "Click to leave Game Mode — right-click for settings"
-      : "Click to enter Game Mode — right-click for settings"
+      ? "Click to open — right-click to leave Game Mode"
+      : "Click to open — right-click to enter Game Mode"
     onPressed: function(b) {
       if (b === Qt.RightButton) {
-        root.toggle()
+        root.setGameMode(!root.gameModeActive)
+        root.close()
         return
       }
-      if (root.opened) root.close()
-      root.setGameMode(!root.gameModeActive)
+      root.toggle()
     }
   }
 }

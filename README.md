@@ -1,114 +1,72 @@
-# Game Mode Switcher
+# Game Mode
 
-One-click **Game Mode** for Omarchy Quattro.
+Private fork of [silvaio/gamemode-switcher](https://github.com/silvaio/gamemode-switcher) for this desk. One-click **Game Mode** for Omarchy.
 
 - Do-not-disturb, stay-awake, night light off, performance power profile
 - Disable Hyprland animations, blur, shadows, and gaps — then restore the previous values on exit
-- **Lock system keys** (on by default): suppress Super binds and Alt+Tab so they don't pull you out of a game. Super+1–10, copy/paste/cut, volume/brightness, and Super+Ctrl+G stay available
-- Optional **Steam session**: Steam Deck UI in Gamescope, or Steam Big Picture if Gamescope is missing
-- Quick-launch only the game clients you actually have installed
+- **Lock system keys** (on by default): suppress Super binds and Alt+Tab so they don't pull you out of a game. Super+1–0, copy/paste/cut, volume/brightness, Super+M, and Super+Alt+G stay available
 
-The bar stays. Click the gamepad chip to leave.
+The bar stays. Left-click the chip to open it. Right-click to enter or leave.
 
 ## Install
 
 ```sh
-omarchy plugin add https://github.com/silvaio/gamemode-switcher.git --enable
+omarchy plugin add https://github.com/tempest-chaoscreator/gamemode-switcher.git --enable
 ```
 
-Or develop locally:
+Bind, in `~/.config/hypr/bindings.lua`:
 
-```sh
-mkdir -p ~/.config/omarchy/plugins
-cp -a . ~/.config/omarchy/plugins/silvaio.gamemode
-omarchy plugin validate ~/.config/omarchy/plugins/silvaio.gamemode
-omarchy plugin enable silvaio.gamemode --section right
+```lua
+o.bind("SUPER + ALT + G", "Game Mode", "omarchy-shell tempest.gamemode toggleMode")
 ```
+
+Super+Alt+G is the only Game Mode chord. The key lock's copy of that chord has no description, so the keybindings menu lists the row once.
 
 ## Usage
 
-- **Click** the gamepad chip to enter or leave Game Mode
-- **Right-click** for settings, key lock, Steam session, and quick launch
+- **Left-click** the chip to open or close it
+- **Right-click** to enter or leave Game Mode
+- **Super+Alt+G** does the same
 
-Enable a Steam session from the panel (or the command below) so entering Game Mode also starts Big Picture / Gamescope.
+Entering Game Mode shows a bottom-center alert, in the same place as the microphone mute alert. Leaving shows the matching alert. Do-not-disturb is already on, so this is not a desktop notification.
 
-Optional keybind:
-
-```lua
-o.bind("SUPER + CTRL + G", "Game Mode", "omarchy-shell silvaio.gamemode toggleMode")
-```
-
-```sh
-omarchy bar set silvaio.gamemode steamGamescope true
-```
-
-## Steam session
-
-When **Steam session** is on, entering Game Mode starts Steam and **keeps Game Mode on until Big Picture / Gamescope ends, Steam quits, or you click the chip again**.
-
-| Gamescope installed? | Steam already running? | What happens |
-|---|---|---|
-| Yes | No | Nested fullscreen Gamescope with Steam Deck UI |
-| Yes | Yes | Steam is shut down, then restarted inside Gamescope |
-| No | No | Steam starts in gamepad / Big Picture UI |
-| No | Yes | The running client is sent to Big Picture (`steam://open/bigpicture`) |
-
-Without Gamescope, Big Picture is fullscreened on the workspace you were looking at. Game Mode does not change dwindle vs scrolling (`SUPER + L`). When the session ends, Steam goes back to the workspace and tile-or-float state it had before.
-
-The Steam quick-launch button only focuses (and, if needed, moves) the existing Steam window. It does not enter Big Picture.
-
-### Leaving
-
-- **Click the gamepad chip**, exit Big Picture, quit Steam, or leave Gamescope — Game Mode restores the desktop, and Steam returns to where it was
+The chip uses `nf-md-microsoft_xbox_controller` in the theme accent while Game Mode is on, and `nf-md-microsoft_xbox_controller_off` while it is off.
 
 ## Key lock
 
-On by default. Entering Game Mode switches Hyprland into a `silvaio-gamemode` submap so desktop Super binds (menu, close window, fullscreen, …) and Alt+Tab stop stealing keys from the game.
+On by default. Entering Game Mode switches Hyprland into a `tempest-gamemode` submap so desktop Super binds and Alt+Tab stop stealing keys from the game.
 
 Still available:
 
-- Super+1 through Super+10 — workspace switching
-- Super+C / Super+V / Super+X — Omarchy universal copy / paste / cut
+- Super+1 through Super+0 — workspace switching
+- Super+C / Super+V / Super+X — universal copy / paste / cut
+- Super+M — mixer scratchpad
 - Volume, brightness, media keys, screenshot (Print), lid switch
-- Super+Ctrl+G (or Super+Alt+G) — leave Game Mode
-- Click the gamepad chip — always works, even if a bind is stuck
+- Super+Alt+G — leave Game Mode
+- Right-click the chip — always works
 
-Turn it off from the panel if you want desktop binds while Game Mode is optimizing everything else.
+Turn the lock off from the chip if you want desktop binds while Game Mode is optimizing everything else.
 
-If you already defined a personal `gamemode` submap in `~/.config/hypr/bindings.lua`, remove it so it doesn't fight the plugin. Bind the hotkey to the plugin instead:
-
-```lua
-o.bind("SUPER + ALT + G", "Game Mode", "omarchy-shell silvaio.gamemode toggleMode")
-```
+Do not add a personal `gamemode` submap in `bindings.lua`. It fights this one.
 
 ## Settings
 
 | Key | Default | Meaning |
 |---|---|---|
-| `lockKeys` | `true` | Enter Game Mode suppresses Hyprland Super binds and Alt+Tab. Workspaces 1–10 and copy/paste/cut stay available. |
-| `steamGamescope` | `false` | Enter Game Mode launches a Steam Gamescope / Big Picture session. Leaving that session exits Game Mode. |
+| `lockKeys` | `true` | Enter Game Mode suppresses Hyprland Super binds and Alt+Tab. Workspaces 1–10, copy/paste/cut, and Super+M stay available. |
 
 ## Dependencies
 
-Ships with Omarchy: `hyprctl`, `jq`, `notify-send`, and usually `powerprofilesctl`.
-
-Optional, only if you enable the Gamescope session:
-
-- Steam (`steam` or the Steam desktop entry)
-- Gamescope (`gamescope`) — without it, Game Mode uses Steam Big Picture
-
-```sh
-omarchy pkg add gamescope
-```
+Ships with Omarchy: `hyprctl`, `jq`, and usually `powerprofilesctl`.
 
 ## Remove
 
-Exit Game Mode first so notifications, idle, power profile, and Hyprland settings are restored. Then:
+Exit Game Mode first so notifications, idle, the power profile, and Hyprland settings are restored. Then:
 
 ```sh
-omarchy plugin remove silvaio.gamemode
+omarchy plugin remove tempest.gamemode
 ```
 
 ## License
 
-MIT
+MIT. Upstream is silvaio/gamemode-switcher.

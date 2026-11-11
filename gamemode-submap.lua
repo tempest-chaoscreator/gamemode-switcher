@@ -1,10 +1,13 @@
--- Runtime Hyprland submap for silvaio.gamemode.
--- Loaded via: hyprctl eval "dofile([[this file]]); silvaio_gamemode_keys('on'|'off')"
+-- Runtime Hyprland submap for tempest.gamemode.
+-- Loaded via: hyprctl eval "dofile([[this file]]); tempest_gamemode_keys('on'|'off')"
 --
 -- Only binds listed here fire while Game Mode is on. Everything else, including
 -- Super+Space / Super+W / Super+F, is passed through to the focused window.
+--
+-- Super+Alt+G and Super+M are listed with no description. The keybindings menu
+-- skips an empty Lua description, so Super+K keeps the single bindings.lua row.
 
-local SUBMAP = "silvaio-gamemode"
+local SUBMAP = "tempest-gamemode"
 
 local function send_shortcut_once(mods, key)
   return function()
@@ -50,9 +53,11 @@ end
 
 local function define()
   hl.define_submap(SUBMAP, function()
-    cmd("SUPER + CTRL + G", "Toggle Game Mode", "omarchy-shell silvaio.gamemode toggleMode")
-    cmd("SUPER + ALT + G", "Toggle Game Mode", "omarchy-shell silvaio.gamemode toggleMode")
+    cmd("SUPER + ALT + G", nil, "omarchy-shell tempest.gamemode toggleMode")
     cmd("SUPER + CTRL + L", "Lock system", "omarchy-system-lock")
+
+    -- Mixer scratchpad. Same dispatcher as ~/.config/hypr/bindings.lua.
+    hl.bind("SUPER + M", hl.dsp.workspace.toggle_special("mixer"))
 
     for workspace = 1, 10 do
       local key = "code:" .. tostring(workspace + 9)
@@ -107,25 +112,25 @@ local function define()
   end)
 end
 
-if not _G._silvaio_gamemode_reload_hook then
-  _G._silvaio_gamemode_reload_hook = hl.on("config.reloaded", function()
-    _G._silvaio_gamemode_submap_ready = false
+if not _G._tempest_gamemode_reload_hook then
+  _G._tempest_gamemode_reload_hook = hl.on("config.reloaded", function()
+    _G._tempest_gamemode_submap_ready = false
     local path = (os.getenv("HOME") or "") .. "/.local/state/omarchy/gamemode/active"
     local file = io.open(path)
     if file then
       file:close()
-      silvaio_gamemode_keys("on")
+      tempest_gamemode_keys("on")
     end
   end)
 end
 
-function silvaio_gamemode_keys(action)
+function tempest_gamemode_keys(action)
   if action == "on" then
     -- Dispatching into a missing submap aborts the eval (not a pcall-able Lua
     -- error), so always define first. Redefining would duplicate binds.
-    if not _G._silvaio_gamemode_submap_ready then
+    if not _G._tempest_gamemode_submap_ready then
       define()
-      _G._silvaio_gamemode_submap_ready = true
+      _G._tempest_gamemode_submap_ready = true
     end
     hl.dispatch(hl.dsp.submap(SUBMAP))
     return
