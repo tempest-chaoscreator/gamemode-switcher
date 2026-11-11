@@ -309,6 +309,14 @@ restore_desktop() {
   rm -f "$RESTORE"
 }
 
+# One enter or exit at a time. A second toggle waits, then runs to completion,
+# so the last press is the one that sticks.
+hold_mode_lock() {
+  mkdir -p "$STATE_DIR"
+  exec 200>"$STATE_DIR/mode.ctl"
+  flock -w 30 200
+}
+
 playtime_running() {
   local pid
   [[ -f "$PLAYTIME_PID" ]] || return 1
@@ -316,32 +324,98 @@ playtime_running() {
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
 }
 
-start_playtime() {
-  [[ -f "$ACTIVE_FLAG" ]] || return 0
-  [[ -f "$PLUGIN_DIR/playtime.py" ]] || return 0
-  playtime_running && return 0
-  : > "$STATE_DIR/playtime.err"
-  # setsid detaches the watcher from this script. nice and idle I/O keep it
-  # behind the game. The python process takes the lock and writes the pid.
-  PLAYTIME_STATE_DIR="$STATE_DIR" \
-    setsid -f nice -n 19 ionice -c 3 \
-    python3 "$PLUGIN_DIR/playtime.py" >>"$STATE_DIR/playtime.err" 2>&1 < /dev/null || true
+# True when a watcher holds playtime.lock, even if it has not written the pid yet.
+_playtime_lock_held() {
+  [[ -e "$STATE_DIR/playtime.lock" ]] || return 1
+  flock -n "$STATE_DIR/playtime.lock" -c true && return 1
+  return 0
 }
 
-stop_playtime() {
-  local pid i
-  playtime_running || return 0
+# Called from the flock subshell. `local` is illegal in a bare ( ) body.
+_start_playtime_locked() {
+  local i
+  [[ -f "$ACTIVE_FLAG" ]] || return 0
+  if _playtime_lock_held; then
+    for i in $(seq 1 40); do
+      if playtime_running; then
+        return 0
+      fi
+      if ! _playtime_lock_held; then
+        break
+      fi
+      sleep 0.05
+    done
+    # Still held and still no pid we can see: leave that watcher alone.
+    if _playtime_lock_held; then
+      return 0
+    fi
+  fi
+  [[ -f "$ACTIVE_FLAG" ]] || return 0
+  : > "$STATE_DIR/playtime.err"
+  # setsid detaches the watcher from this script. nice and idle I/O keep it
+  # behind the game. The python process takes its own lock and writes the pid.
+  # Drop fd 9 and fd 200 first: setsid keeps them, and an inherited flock
+  # would hold enter/exit shut for the whole session.
+  PLAYTIME_STATE_DIR="$STATE_DIR" \
+    setsid -f bash -c \
+      '{ exec 9>&-; } 2>/dev/null || true
+       { exec 200>&-; } 2>/dev/null || true
+       exec nice -n 19 ionice -c 3 python3 "$1"' \
+      _ "$PLUGIN_DIR/playtime.py" >>"$STATE_DIR/playtime.err" 2>&1 < /dev/null || true
+  for i in $(seq 1 30); do
+    if _playtime_lock_held && playtime_running; then
+      return 0
+    fi
+    [[ -f "$ACTIVE_FLAG" ]] || return 0
+    sleep 0.05
+  done
+}
+
+start_playtime() {
+  [[ -f "$PLUGIN_DIR/playtime.py" ]] || return 0
+  mkdir -p "$STATE_DIR"
+  (
+    flock -w 15 9 || exit 0
+    _start_playtime_locked
+  ) 9>"$STATE_DIR/playtime.ctl"
+}
+
+# Called from the flock subshell. See _start_playtime_locked.
+_stop_playtime_locked() {
+  local i pid
+  for i in $(seq 1 20); do
+    if playtime_running; then
+      break
+    fi
+    # Still starting: the lock is held but the pid file is not there yet.
+    if ! _playtime_lock_held; then
+      return 0
+    fi
+    sleep 0.05
+  done
   pid="$(cat "$PLAYTIME_PID" 2>/dev/null || true)"
   [[ -n "$pid" ]] || return 0
   kill -TERM "$pid" 2>/dev/null || true
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  for i in $(seq 1 40); do
     kill -0 "$pid" 2>/dev/null || return 0
-    sleep 0.1
+    sleep 0.05
   done
   kill -KILL "$pid" 2>/dev/null || true
+  for i in $(seq 1 10); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.05
+  done
 }
 
-cmd_enter() {
+stop_playtime() {
+  mkdir -p "$STATE_DIR"
+  (
+    flock -w 15 9 || exit 0
+    _stop_playtime_locked
+  ) 9>"$STATE_DIR/playtime.ctl"
+}
+
+_enter_locked() {
   local do_lock_keys=true
   for arg in "$@"; do
     case "$arg" in
@@ -361,7 +435,7 @@ cmd_enter() {
   start_playtime
 }
 
-cmd_exit() {
+_exit_locked() {
   # Flush the open slice before the active flag disappears.
   stop_playtime
   exit_key_lock
@@ -372,6 +446,28 @@ cmd_exit() {
     set_bar_hidden false
   fi
   rm -f "$ACTIVE_FLAG" "$RESTORE"
+}
+
+cmd_enter() {
+  hold_mode_lock || return 0
+  _enter_locked "$@"
+}
+
+cmd_exit() {
+  hold_mode_lock || return 0
+  _exit_locked
+}
+
+# The chip and the key read the on/off flag before this script runs. Two fast
+# presses can both see the same value. Decide again under the lock so they
+# alternate, and the last press is the one that sticks.
+cmd_toggle() {
+  hold_mode_lock || return 0
+  if [[ -f "$ACTIVE_FLAG" ]]; then
+    _exit_locked
+  else
+    _enter_locked "$@"
+  fi
 }
 
 cmd_ensure_watch() {
@@ -400,11 +496,14 @@ cmd_keys() {
 case "${1:-}" in
   enter) shift; cmd_enter "$@" ;;
   exit) cmd_exit ;;
+  toggle) shift; cmd_toggle "$@" ;;
   status) cmd_status ;;
   keys) shift; cmd_keys "$@" ;;
   ensure-watch) cmd_ensure_watch ;;
+  # Stops only the watcher. Exit uses this path; tests use it without touching Hyprland.
+  watch-stop) stop_playtime ;;
   *)
-    echo "Usage: gamemode.sh enter [--no-lock-keys] | exit | status | keys on|off | ensure-watch" >&2
+    echo "Usage: gamemode.sh enter [--no-lock-keys] | exit | toggle [--no-lock-keys] | status | keys on|off | ensure-watch | watch-stop" >&2
     exit 1
     ;;
 esac

@@ -24,7 +24,9 @@ Item {
   readonly property int letterH: Style.space(16)
   readonly property int rowH: Style.space(28)
   readonly property int heatGap: Style.space(3)
+  readonly property int heatBreak: Style.space(8)
   readonly property int heatLabelW: Style.space(32)
+  property var gamePalette: ({})
   readonly property int monthLabelH: Style.space(16)
   readonly property int legendH: Style.space(16)
   readonly property int pageButtonW: Style.space(68)
@@ -39,6 +41,16 @@ Item {
   property string weekEndKey: ""
   property string heatMonthKey: ""
   property var weekKeys: []
+  // One scan of the log per change. Each bar and ring slice reads these
+  // instead of walking the log again.
+  readonly property string playLeader: PlayLog.mostPlayed(log)
+  readonly property int weekMaxSeconds: {
+    var maxSeconds = 0
+    var i
+    for (i = 0; i < weekKeys.length; i++)
+      maxSeconds = Math.max(maxSeconds, PlayLog.dayTotal(log, weekKeys[i]))
+    return maxSeconds
+  }
   property var heatCols: []
   property var dayGames: []
   property string selectedName: ""
@@ -58,7 +70,7 @@ Item {
   }
   readonly property string summaryLeftText: {
     if (page === "day") return dayKey ? PlayLog.dayHeading(dayKey) : ""
-    if (page === "total") return heatMonthKey ? PlayLog.heatRangeLabel(heatMonthKey, 6) : ""
+    if (page === "total") return heatMonthKey ? PlayLog.heatRangeLabel(heatMonthKey, PlayLog.heatMonthCount()) : ""
     return weekEndKey ? PlayLog.weekLabel(weekEndKey, todayKey) : ""
   }
   readonly property string summaryRightText: {
@@ -79,13 +91,26 @@ Item {
     if (page === "day") return dayKey !== "" && dayKey < todayKey
     if (page === "week") return weekEndKey !== "" && weekEndKey < todayKey
     if (heatMonthKey === "" || todayKey === "") return false
-    var latestStart = PlayLog.addMonthsKey(todayKey.substring(0, 8) + "01", -5)
+    var latestStart = PlayLog.addMonthsKey(todayKey.substring(0, 8) + "01", 1 - PlayLog.heatMonthCount())
     return heatMonthKey < latestStart
   }
+  readonly property int heatDataCols: {
+    var count = 0
+    var i
+    for (i = 0; i < heatCols.length; i++) if (!heatCols[i].spacer) count++
+    return Math.max(1, count)
+  }
+  readonly property int heatSpacerCount: {
+    var count = 0
+    var i
+    for (i = 0; i < heatCols.length; i++) if (heatCols[i].spacer) count++
+    return count
+  }
   readonly property int heatCell: {
-    var cols = Math.max(1, heatCols.length)
+    var gaps = Math.max(0, heatCols.length - 1)
     var gridW = Math.max(1, width - heatLabelW - Style.space(8))
-    var byW = Math.floor((gridW - (cols - 1) * heatGap) / cols)
+    var used = heatSpacerCount * heatBreak + gaps * heatGap
+    var byW = Math.floor((gridW - used) / heatDataCols)
     var gridH = bodyH - monthLabelH - legendH - Style.space(12)
     var byH = Math.floor((gridH - 6 * heatGap) / 7)
     return Math.max(6, Math.min(byW, byH))
@@ -97,8 +122,8 @@ Item {
     dayKey = key
     weekEndKey = key
     weekKeys = PlayLog.weekKeys(key)
-    heatMonthKey = PlayLog.addMonthsKey(key.substring(0, 8) + "01", -5)
-    heatCols = PlayLog.heatColumns(heatMonthKey, 6)
+    heatMonthKey = PlayLog.addMonthsKey(key.substring(0, 8) + "01", 1 - PlayLog.heatMonthCount())
+    heatCols = PlayLog.heatColumns(heatMonthKey, PlayLog.heatMonthCount())
     hoverWeek = -1
     hoverKey = ""
     page = "week"
@@ -136,7 +161,7 @@ Item {
       weekKeys = PlayLog.weekKeys(weekEndKey)
     } else if (next === "total") {
       heatMonthKey = PlayLog.heatStartFor(dayKey || todayKey, todayKey)
-      heatCols = PlayLog.heatColumns(heatMonthKey, 6)
+      heatCols = PlayLog.heatColumns(heatMonthKey, PlayLog.heatMonthCount())
     }
     hoverWeek = -1
     hoverKey = ""
@@ -153,7 +178,7 @@ Item {
       weekKeys = PlayLog.weekKeys(weekEndKey)
     } else {
       heatMonthKey = PlayLog.addMonthsKey(heatMonthKey, direction)
-      heatCols = PlayLog.heatColumns(heatMonthKey, 6)
+      heatCols = PlayLog.heatColumns(heatMonthKey, PlayLog.heatMonthCount())
     }
     hoverWeek = -1
     hoverKey = ""
@@ -161,45 +186,99 @@ Item {
 
   function barHeight(index, plotHeight) {
     if (index < 0 || index >= weekKeys.length) return 0
-    var maxSeconds = 0
-    var i
-    for (i = 0; i < weekKeys.length; i++)
-      maxSeconds = Math.max(maxSeconds, PlayLog.dayTotal(log, weekKeys[i]))
     var seconds = PlayLog.dayTotal(log, weekKeys[index])
-    if (seconds <= 0 || maxSeconds <= 0) return 0
-    return Math.max(2, seconds / maxSeconds * plotHeight)
+    if (seconds <= 0 || weekMaxSeconds <= 0) return 0
+    return Math.max(2, seconds / weekMaxSeconds * plotHeight)
   }
 
+  function applyPalette(text) {
+    gamePalette = PlayLog.parsePalette(text || "", accent)
+  }
+
+  // The most-played game uses the theme accent. Every other game keeps one
+  // palette role, and both charts paint that role's hex with nothing mixed in.
   function gameColor(name) {
-    return PlayLog.colorFor(name, accent)
+    return PlayLog.colorFor(name, gamePalette, playLeader)
   }
 
-  function heatFill(day) {
-    var outside = Qt.rgba(foreground.r, foreground.g, foreground.b, 0.04)
-    var empty = Qt.rgba(foreground.r, foreground.g, foreground.b, 0.08)
-    if (!day) return outside
-    var seconds = PlayLog.dayTotal(log, day.ymd)
-    if (!day.inRange && seconds <= 0) return outside
-    var level = PlayLog.bucket(seconds)
-    if (level <= 0) return day.inRange ? empty : outside
-    if (level >= 5) return accent
-    var alphas = [0, 0.24, 0.42, 0.6, 0.8]
-    return Qt.rgba(foreground.r, foreground.g, foreground.b, alphas[level])
+  function columnOffset(index) {
+    var x = 0
+    var i
+    for (i = 0; i < index && i < heatCols.length; i++)
+      x += (heatCols[i].spacer ? heatBreak : heatCell) + heatGap
+    return x
   }
 
-  function legendFill(level) {
+  // Largest game sits on the bottom of the column. Heights share the same
+  // scale as the full day bar, and the colors match the day ring.
+  function barSegments(index, plotHeight) {
+    var full = barHeight(index, plotHeight)
+    if (full <= 0) return []
+    var games = PlayLog.gamesOn(log, weekKeys[index])
+    var count = games.length
+    if (!count) return []
+    var total = 0
+    var i
+    for (i = 0; i < count; i++) total += games[i].seconds
+    if (total <= 0) return []
+    var gap = count > 1 ? 1 : 0
+    var usable = full - gap * (count - 1)
+    if (usable < count) {
+      gap = 0
+      usable = full
+    }
+    var heights = []
+    var used = 0
+    for (i = 0; i < count; i++) {
+      var piece = Math.max(1, Math.round(usable * games[i].seconds / total))
+      heights.push(piece)
+      used += piece
+    }
+    heights[0] += full - (used + gap * (count - 1))
+    if (heights[0] < 1) heights[0] = 1
+    var out = []
+    var y = 0
+    for (i = count - 1; i >= 0; i--) {
+      out.push({
+        name: games[i].name,
+        y: y,
+        height: heights[i],
+        color: gameColor(games[i].name)
+      })
+      y += heights[i] + gap
+    }
+    return out
+  }
+
+  function levelColor(level) {
     if (level <= 0) return Qt.rgba(foreground.r, foreground.g, foreground.b, 0.08)
     if (level >= 5) return accent
     var alphas = [0, 0.24, 0.42, 0.6, 0.8]
     return Qt.rgba(foreground.r, foreground.g, foreground.b, alphas[level])
   }
 
-  Component.onCompleted: boot()
+  function heatFill(day) {
+    if (!day || !day.inRange) return Qt.rgba(foreground.r, foreground.g, foreground.b, 0.04)
+    return levelColor(PlayLog.bucket(PlayLog.dayTotal(log, day.ymd)))
+  }
+
+  function legendFill(level) {
+    return levelColor(level)
+  }
+
+  Component.onCompleted: {
+    // colors.toml may still be loading. Use the live accent until it arrives,
+    // and do not wipe a palette that already loaded.
+    if (!gamePalette.accent) applyPalette(paletteText)
+    boot()
+  }
   onDayKeyChanged: refreshDay()
   onLogChanged: refreshDay()
+  onAccentChanged: applyPalette(paletteText)
   onOpenedChanged: if (opened) {
     boot()
     logFile.reload()
+    paletteFile.reload()
   }
 
   Timer {
@@ -208,6 +287,21 @@ Item {
     running: root.opened
     triggeredOnStart: true
     onTriggered: root.now = new Date()
+  }
+
+  property string paletteText: ""
+
+  FileView {
+    id: paletteFile
+    path: Color.currentThemePath + "/colors.toml"
+    watchChanges: true
+    printErrors: false
+    onLoaded: {
+      root.paletteText = text()
+      root.applyPalette(root.paletteText)
+    }
+    onLoadFailed: root.applyPalette("")
+    onFileChanged: reload()
   }
 
   FileView {
@@ -360,28 +454,41 @@ Item {
             model: root.weekKeys
 
             Item {
+              property int dayIndex: index
+
               width: plot.width / Math.max(1, root.weekKeys.length)
               height: plot.height
 
               Rectangle {
                 anchors.fill: parent
                 color: root.foreground
-                opacity: root.hoverWeek === index ? 0.08 : 0
+                opacity: root.hoverWeek === dayIndex ? 0.08 : 0
               }
 
-              Rectangle {
+              Item {
                 width: parent.width * 0.62
-                height: root.barHeight(index, plot.height)
+                height: root.barHeight(dayIndex, plot.height)
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
-                color: root.hoverWeek === index ? root.accent : root.foreground
+                clip: true
+
+                Repeater {
+                  model: root.barSegments(dayIndex, plot.height)
+
+                  Rectangle {
+                    y: modelData.y
+                    width: parent.width
+                    height: modelData.height
+                    color: modelData.color
+                  }
+                }
               }
 
               MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
-                onEntered: root.hoverWeek = index
-                onExited: if (root.hoverWeek === index) root.hoverWeek = -1
+                onEntered: root.hoverWeek = dayIndex
+                onExited: if (root.hoverWeek === dayIndex) root.hoverWeek = -1
                 onClicked: root.openDay(modelData)
               }
             }
@@ -433,11 +540,11 @@ Item {
           model: root.heatCols
 
           Text {
-            x: index * (root.heatCell + root.heatGap)
+            x: root.columnOffset(index)
             height: monthRow.height
             visible: text !== ""
             textFormat: Text.PlainText
-            text: modelData.label
+            text: modelData.label || ""
             color: root.foreground
             opacity: 0.65
             font.family: root.fontFamily
@@ -490,20 +597,23 @@ Item {
 
               Rectangle {
                 id: cell
-                property var day: modelData && modelData.days ? modelData.days[parent.row] : null
+                property bool spacer: !!(modelData && modelData.spacer)
+                property var day: !spacer && modelData && modelData.days ? modelData.days[parent.row] : null
+                property bool playable: !!(day && day.inRange && day.ymd)
 
-                width: root.heatCell
+                width: spacer ? root.heatBreak : root.heatCell
                 height: root.heatCell
-                color: root.heatFill(day)
-                border.width: day && root.hoverKey === day.ymd ? 1 : 0
+                color: spacer ? "transparent" : root.heatFill(day)
+                border.width: playable && root.hoverKey === day.ymd ? 1 : 0
                 border.color: root.accent
 
                 MouseArea {
                   anchors.fill: parent
+                  enabled: cell.playable
                   hoverEnabled: true
-                  onEntered: if (cell.day) root.hoverKey = cell.day.ymd
-                  onExited: if (cell.day && root.hoverKey === cell.day.ymd) root.hoverKey = ""
-                  onClicked: if (cell.day) root.openDay(cell.day.ymd)
+                  onEntered: root.hoverKey = cell.day.ymd
+                  onExited: if (root.hoverKey === cell.day.ymd) root.hoverKey = ""
+                  onClicked: root.openDay(cell.day.ymd)
                 }
               }
             }
@@ -595,7 +705,7 @@ Item {
             if (total <= 0) return
             var angle = -Math.PI / 2
             var gap = games.length > 1 ? 0.05 : 0
-            var active = root.previewName !== "" ? root.previewName : root.selectedName
+            ctx.globalAlpha = 1
             for (i = 0; i < games.length; i++) {
               var sweep = games[i].seconds / total * Math.PI * 2
               var pad = sweep > gap ? gap / 2 : 0
@@ -603,9 +713,7 @@ Item {
               ctx.arc(cx, cy, mid, angle + pad, angle + sweep - pad, false)
               ctx.lineWidth = thick
               ctx.strokeStyle = root.gameColor(games[i].name)
-              ctx.globalAlpha = active === "" || games[i].name === active ? 1 : 0.28
               ctx.stroke()
-              ctx.globalAlpha = 1
               angle += sweep
             }
           }
@@ -613,10 +721,10 @@ Item {
           Connections {
             target: root
             function onDayGamesChanged() { donut.requestPaint() }
-            function onPreviewNameChanged() { donut.requestPaint() }
-            function onSelectedNameChanged() { donut.requestPaint() }
+            function onLogChanged() { donut.requestPaint() }
             function onForegroundChanged() { donut.requestPaint() }
             function onAccentChanged() { donut.requestPaint() }
+            function onGamePaletteChanged() { donut.requestPaint() }
           }
         }
 

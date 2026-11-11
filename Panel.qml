@@ -204,7 +204,11 @@ Panel {
               checked: root.gameModeActive
               foreground: root.foreground
               accent: Color.accent
-              onToggled: root.setGameMode(!root.gameModeActive)
+              onToggled: {
+                if (root.hostWidget && root.hostWidget.toggleGameMode) root.hostWidget.toggleGameMode()
+                else root.setGameMode(!root.gameModeActive)
+                if (!root.gameModeActive) root.close()
+              }
             }
           }
         }

@@ -21,6 +21,8 @@ from pathlib import Path
 
 SLICE_CAP_S = 120
 SAVE_EVERY_S = 60
+FLAG_WAIT_S = 1.0
+LOCK_WAIT_S = 2.0
 
 LOCK_FH = None
 
@@ -33,15 +35,27 @@ def state_dir():
     return Path(base) / "omarchy" / "gamemode"
 
 
-def take_lock(path):
+def take_lock(path, active_flag=None, wait_s=LOCK_WAIT_S):
+    """Block until this process holds the lock, the active flag is gone, or wait_s elapses.
+
+    A replacement watcher waits out the process that is still flushing, instead
+    of exiting and leaving Game Mode with nobody recording.
+    """
     global LOCK_FH
     path.parent.mkdir(parents=True, exist_ok=True)
     LOCK_FH = open(path, "a", encoding="utf-8")
-    try:
-        fcntl.flock(LOCK_FH, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    return True
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            fcntl.flock(LOCK_FH, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            pass
+        if active_flag is not None and not active_flag.exists():
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 def lua_string_list(text, name):
@@ -166,6 +180,8 @@ class Watcher:
         self.dirty = False
         self.saved_at = 0.0
         self.names = {}
+        # Steam ids whose manifest was missing, so the stored name is still the title.
+        self.unconfirmed = set()
 
     def set_focus(self, class_name, title, mono, wall):
         self._credit_until(mono, wall)
@@ -182,15 +198,23 @@ class Watcher:
         self._credit_until(mono, wall)
 
     def _name(self, game_id, title):
-        if game_id in self.names:
+        # A missed Steam manifest is retried. The title stays until it answers,
+        # then the manifest name is kept and the lookup stops.
+        if game_id in self.names and game_id not in self.unconfirmed:
             return self.names[game_id]
-        name = ""
+        looked = ""
         if game_id.startswith("steam:"):
-            name = self.lookup(game_id.split(":", 1)[1]) or ""
-        if not name:
-            name = (title or "").strip() or game_id
-        self.names[game_id] = name
-        return name
+            looked = self.lookup(game_id.split(":", 1)[1]) or ""
+        if looked:
+            self.unconfirmed.discard(game_id)
+            self.names[game_id] = looked
+            return looked
+        if game_id not in self.names:
+            fallback = (title or "").strip() or game_id
+            self.names[game_id] = fallback
+            if game_id.startswith("steam:"):
+                self.unconfirmed.add(game_id)
+        return self.names[game_id]
 
     def _remember(self, game_id, name):
         current = self.log["games"].get(game_id)
@@ -199,11 +223,10 @@ class Watcher:
             self.dirty = True
             return
         # A manifest name replaces a title we stored before Steam answered.
-        if game_id.startswith("steam:") and name and current.get("name") != name:
-            looked = self.names.get(game_id, "")
-            if looked and looked == name and current.get("name") != looked:
-                current["name"] = name
-                self.dirty = True
+        looked = self.names.get(game_id, "")
+        if game_id.startswith("steam:") and looked and looked == name and current.get("name") != name:
+            current["name"] = name
+            self.dirty = True
 
     def _credit_until(self, mono, wall):
         if self.slice_mono is None:
@@ -318,7 +341,8 @@ def run(watcher, log_path, active_flag):
     while not stopping["value"]:
         if not active_flag.exists():
             break
-        readable, _w, _x = select.select([sock, wake_r], [], [], SAVE_EVERY_S)
+        # Wake about once a second so a removed active flag is noticed quickly.
+        readable, _w, _x = select.select([sock, wake_r], [], [], FLAG_WAIT_S)
         now_m = time.monotonic()
         now_w = datetime.now()
         if wake_r in readable:
@@ -342,7 +366,10 @@ def run(watcher, log_path, active_flag):
                 if parsed is None:
                     continue
                 watcher.set_focus(parsed[0], parsed[1], now_m, now_w)
-        else:
+        # A busy socket must not starve the open slice. Credit once a full
+        # second has gathered. Skip a shorter wake so a sub-second focus
+        # change stays on the slice instead of being dropped.
+        if watcher.slice_mono is None or (now_m - watcher.slice_mono) >= 1.0:
             watcher.heartbeat(now_m, now_w)
         if watcher.dirty and (now_m - watcher.saved_at) >= SAVE_EVERY_S:
             save_log(log_path, watcher.log)
@@ -356,21 +383,29 @@ def run(watcher, log_path, active_flag):
     return 0
 
 
+def _exit_on_signal(_signum, _frame):
+    raise SystemExit(0)
+
+
 def main():
     directory = state_dir()
-    if not take_lock(directory / "playtime.lock"):
-        return 0
     active = directory / "active"
+    if not take_lock(directory / "playtime.lock", active):
+        return 0
     if not active.exists():
         return 0
     pid_path = directory / "playtime.pid"
-    pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
-    rules = os.environ.get("PLAYTIME_WINDOWS") or str(Path.home() / ".config/hypr/windows.lua")
-    classes, titles = load_rules(rules)
-    libraries = steam_libraries()
-    watcher = Watcher(classes, titles, lambda appid: steam_name(appid, libraries))
-    watcher.log = load_log(directory / "playtime.json")
     try:
+        # Install this before the pid file exists, so a signal during startup
+        # still reaches the cleanup below. run() replaces it with a flush.
+        signal.signal(signal.SIGTERM, _exit_on_signal)
+        signal.signal(signal.SIGINT, _exit_on_signal)
+        pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
+        rules = os.environ.get("PLAYTIME_WINDOWS") or str(Path.home() / ".config/hypr/windows.lua")
+        classes, titles = load_rules(rules)
+        libraries = steam_libraries()
+        watcher = Watcher(classes, titles, lambda appid: steam_name(appid, libraries))
+        watcher.log = load_log(directory / "playtime.json")
         return run(watcher, directory / "playtime.json", active)
     finally:
         try:
@@ -432,6 +467,25 @@ def self_check():
     same.set_focus("dota2", "Dota 2 - loading", 40, start + timedelta(seconds=40))
     ok = _expect("renamed native game", same.log["games"]["class:dota2"]["name"] == "Dota 2") and ok
 
+    calls = {"n": 0}
+
+    def late_name(appid):
+        calls["n"] += 1
+        return "Dota 2" if calls["n"] >= 2 else ""
+
+    late = Watcher(classes, titles, late_name)
+    late.set_focus("steam_app_570", "Dota 2 - loading", 0, start)
+    late.heartbeat(30, start + timedelta(seconds=30))
+    stored = late.log["games"].get("steam:570", {}).get("name")
+    ok = _expect(f"title before manifest {stored}", stored == "Dota 2 - loading") and ok
+    late.set_focus("steam_app_570", "Dota 2", 40, start + timedelta(seconds=40))
+    stored = late.log["games"].get("steam:570", {}).get("name")
+    ok = _expect(f"manifest replaced title {stored}", stored == "Dota 2") and ok
+    late.set_focus("steam_app_570", "Dota 2 - hero", 50, start + timedelta(seconds=50))
+    stored = late.log["games"].get("steam:570", {}).get("name")
+    ok = _expect(f"manifest name stuck {stored}", stored == "Dota 2") and ok
+    ok = _expect(f"manifest lookups {calls['n']}", calls["n"] == 2) and ok
+
     rules = Path.home() / ".config/hypr/windows.lua"
     if rules.exists():
         live_classes, live_titles = load_rules(rules)
@@ -444,11 +498,193 @@ def self_check():
     line = parse_activewindow("activewindow>>steam_app_892970,Valheim")
     ok = _expect(f"event {line}", line == ("steam_app_892970", "Valheim")) and ok
     ok = _expect("other event", parse_activewindow("openwindow>>1") is None) and ok
+    ok = _expect("fast toggle", race_check()) and ok
 
     if ok:
         print("playtime self-check ok")
         return 0
     return 1
+
+
+def _race_server(sock_path, stop):
+    import threading
+
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(sock_path)
+    server.listen(16)
+    server.settimeout(0.2)
+    clients = []
+
+    def accept_loop():
+        while not stop["value"]:
+            try:
+                conn, _addr = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            conn.setblocking(False)
+            clients.append(conn)
+
+    thread = threading.Thread(target=accept_loop, daemon=True)
+    thread.start()
+    return server, clients, thread
+
+
+def _race_spawn(script, env):
+    return subprocess.Popen(
+        [sys.executable, str(script)],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def _race_finish(proc, timeout=4):
+    if proc.poll() is not None:
+        return proc.returncode
+    proc.send_signal(signal.SIGTERM)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=2)
+        return None
+
+
+def race_check():
+    import tempfile
+
+    stop = {"value": False}
+    server = None
+    clients = []
+    procs = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            windows = path / "windows.lua"
+            windows.write_text(
+                'local native_game_classes = {"dota2"}\nlocal native_game_titles = {}\n',
+                encoding="utf-8",
+            )
+            sock_path = path / "hypr.sock"
+            server, clients, _thread = _race_server(str(sock_path), stop)
+            env = os.environ.copy()
+            env.update({
+                "PLAYTIME_STATE_DIR": str(path),
+                "PLAYTIME_SOCKET": str(sock_path),
+                "PLAYTIME_SKIP_INITIAL": "1",
+                "PLAYTIME_WINDOWS": str(windows),
+            })
+            script = Path(__file__).resolve()
+            active = path / "active"
+            pid_path = path / "playtime.pid"
+            log_path = path / "playtime.json"
+
+            # Overlapping start: the second waits, then takes over after SIGTERM.
+            active.write_text("1", encoding="utf-8")
+            first = _race_spawn(script, env)
+            procs.append(first)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not pid_path.exists():
+                time.sleep(0.02)
+            if not pid_path.exists():
+                print("race: first watcher never wrote a pid", file=sys.stderr)
+                return False
+            second = _race_spawn(script, env)
+            procs.append(second)
+            time.sleep(0.15)
+            if second.poll() is not None:
+                print("race: second watcher exited instead of waiting", file=sys.stderr)
+                return False
+            first.send_signal(signal.SIGTERM)
+            if _race_finish(first) is None:
+                print("race: first watcher ignored SIGTERM", file=sys.stderr)
+                return False
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                text = pid_path.read_text(encoding="utf-8").strip() if pid_path.exists() else ""
+                if text and text != str(first.pid) and second.poll() is None:
+                    break
+                time.sleep(0.05)
+            else:
+                print("race: second watcher did not take the lock", file=sys.stderr)
+                return False
+
+            # Removing the flag, with no signal, has to end the watcher.
+            active.unlink()
+            try:
+                code = second.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                print("race: watcher kept running after the flag was removed", file=sys.stderr)
+                return False
+            if code not in (0, -signal.SIGTERM):
+                print(f"race: flag removal exit {code}", file=sys.stderr)
+                return False
+            if pid_path.exists():
+                print("race: pid file left behind", file=sys.stderr)
+                return False
+
+            # A burst of start/stop must not leave a process or a broken log.
+            for _i in range(6):
+                active.write_text("1", encoding="utf-8")
+                proc = _race_spawn(script, env)
+                procs.append(proc)
+                time.sleep(0.04)
+                active.unlink(missing_ok=True)
+                if _race_finish(proc) is None:
+                    print("race: burst watcher did not exit", file=sys.stderr)
+                    return False
+            if pid_path.exists():
+                print("race: pid file left after the burst", file=sys.stderr)
+                return False
+
+            # One quiet session still records the focused game.
+            active.write_text("1", encoding="utf-8")
+            proc = _race_spawn(script, env)
+            procs.append(proc)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not pid_path.exists():
+                time.sleep(0.02)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not clients:
+                time.sleep(0.02)
+            if not clients:
+                print("race: watcher never connected", file=sys.stderr)
+                return False
+            time.sleep(0.05)
+            for conn in list(clients):
+                try:
+                    conn.sendall(b"activewindow>>steam_app_570,Dota 2\n")
+                except OSError:
+                    pass
+            time.sleep(1.2)
+            if _race_finish(proc) is None:
+                print("race: session watcher did not exit", file=sys.stderr)
+                return False
+            try:
+                log = json.loads(log_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"race: log unreadable ({exc})", file=sys.stderr)
+                return False
+            day = log.get("days", {}).get(datetime.now().date().isoformat(), {})
+            if int(day.get("steam:570", 0) or 0) < 1:
+                print(f"race: session was not recorded {log.get('days')}", file=sys.stderr)
+                return False
+            return True
+    finally:
+        stop["value"] = True
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=2)
+        for conn in clients:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        if server is not None:
+            server.close()
 
 
 if __name__ == "__main__":

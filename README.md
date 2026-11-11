@@ -38,6 +38,8 @@ While Game Mode is on, time in a focused game is written to `~/.local/state/omar
 
 The chip opens on the last 7 days. `Day`, `Week`, and `Total` switch the page. `<` and `>` move one day, one week, or one month. A day on the week chart or the heatmap opens that day. The three pages share one height, so the chip stays put while you move through the log.
 
+The game with the most time in the log uses the theme accent. Every other game keeps one palette role, such as green, and the week bar and the day ring both use that role's hex from the current theme. The heatmap gives every month its own columns, with a gap between months, and shows four months at a time.
+
 The watcher follows Hyprland's focus socket. It is niced, uses idle disk priority, and saves about once a minute. It does not run inside the game.
 
 ## Key lock

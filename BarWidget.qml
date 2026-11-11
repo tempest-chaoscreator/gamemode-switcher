@@ -106,11 +106,17 @@ BarWidget {
     statusProbe.running = true
   }
 
-  function enterGameMode() {
-    var args = ["bash", root.helperPath, "enter"]
+  // Enter and toggle both have to carry the key-lock setting. The script
+  // otherwise locks keys on every enter, including right-click and Super+Alt+G.
+  function launchMode(command) {
+    var args = ["bash", root.helperPath, command]
     if (!root.lockKeys) args.push("--no-lock-keys")
     Quickshell.execDetached(args)
     Qt.callLater(root.refresh)
+  }
+
+  function enterGameMode() {
+    launchMode("enter")
   }
 
   function exitGameMode() {
@@ -121,6 +127,12 @@ BarWidget {
   function setGameMode(on) {
     if (on) root.enterGameMode()
     else root.exitGameMode()
+  }
+
+  // The script decides on or off while it holds the lock. A second press
+  // waits, then flips the other way, instead of repeating the first one.
+  function toggleGameMode() {
+    launchMode("toggle")
   }
 
   function applyLockKeys(on) {
@@ -185,7 +197,7 @@ BarWidget {
     function toggle(): void { root.toggle() }
     function enter(): void { root.enterGameMode() }
     function exit(): void { root.exitGameMode() }
-    function toggleMode(): void { root.setGameMode(!root.gameModeActive) }
+    function toggleMode(): void { root.toggleGameMode() }
   }
 
   BarIconButton {
@@ -200,7 +212,7 @@ BarWidget {
       : "Click to open — right-click to enter Game Mode"
     onPressed: function(b) {
       if (b === Qt.RightButton) {
-        root.setGameMode(!root.gameModeActive)
+        root.toggleGameMode()
         root.close()
         return
       }

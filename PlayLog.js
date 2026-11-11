@@ -177,8 +177,12 @@ function weekLabel(endKey, todayKey) {
     + " – " + end.getDate() + " " + monthShortFromKey(endKey) + " " + end.getFullYear()
 }
 
+function heatMonthCount() {
+  return 4
+}
+
 function heatRangeLabel(startKey, span) {
-  var endKey = addMonthsKey(startKey, span - 1)
+  var endKey = addMonthsKey(startKey, (span || heatMonthCount()) - 1)
   var start = parseYmd(startKey)
   var end = parseYmd(endKey)
   var a = monthShortFromKey(startKey)
@@ -187,27 +191,34 @@ function heatRangeLabel(startKey, span) {
   return a + " " + start.getFullYear() + " – " + b + " " + end.getFullYear()
 }
 
+// Each month owns its columns. A week that crosses a month boundary becomes
+// two columns, so the 1st always starts a column instead of sitting beside
+// the previous month's last days.
 function heatColumns(startKey, span) {
-  var start = parseYmd(startKey)
-  var monthStart = new Date(start.getFullYear(), start.getMonth(), 1)
-  var after = new Date(start.getFullYear(), start.getMonth() + span, 1)
-  var monthEnd = addDays(after, -1)
-  var cursor = addDays(monthStart, -((monthStart.getDay() + 6) % 7))
-  var last = addDays(monthEnd, 6 - ((monthEnd.getDay() + 6) % 7))
+  if (!span) span = heatMonthCount()
   var columns = []
-  while (cursor.getTime() <= last.getTime()) {
-    var days = []
-    var label = ""
-    var row
-    for (row = 0; row < 7; row++) {
-      var date = addDays(cursor, row)
-      var inRange = date.getTime() >= monthStart.getTime() && date.getTime() <= monthEnd.getTime()
-      var key = ymd(date)
-      if (inRange && date.getDate() === 1) label = monthShortFromKey(key)
-      days.push({ ymd: key, inRange: inRange })
+  var month
+  for (month = 0; month < span; month++) {
+    if (month > 0) columns.push({ label: "", days: [], spacer: true })
+    var monthKey = addMonthsKey(startKey, month)
+    var monthStart = parseYmd(monthKey)
+    var monthEnd = addDays(parseYmd(addMonthsKey(monthKey, 1)), -1)
+    var cursor = addDays(monthStart, -((monthStart.getDay() + 6) % 7))
+    var last = addDays(monthEnd, 6 - ((monthEnd.getDay() + 6) % 7))
+    while (cursor.getTime() <= last.getTime()) {
+      var days = []
+      var label = ""
+      var row
+      for (row = 0; row < 7; row++) {
+        var date = addDays(cursor, row)
+        var inRange = date.getTime() >= monthStart.getTime() && date.getTime() <= monthEnd.getTime()
+        var key = inRange ? ymd(date) : ""
+        if (inRange && date.getDate() === 1) label = monthShortFromKey(key)
+        days.push({ ymd: key, inRange: inRange })
+      }
+      columns.push({ label: label, days: days, spacer: false })
+      cursor = addDays(cursor, 7)
     }
-    columns.push({ label: label, days: days })
-    cursor = addDays(cursor, 7)
   }
   return columns
 }
@@ -217,8 +228,10 @@ function heatKeys(columns) {
   var c
   var r
   for (c = 0; c < columns.length; c++) {
+    if (!columns[c] || columns[c].spacer) continue
     for (r = 0; r < columns[c].days.length; r++) {
-      if (columns[c].days[r].inRange) keys.push(columns[c].days[r].ymd)
+      if (columns[c].days[r].inRange && columns[c].days[r].ymd)
+        keys.push(columns[c].days[r].ymd)
     }
   }
   return keys
@@ -251,15 +264,102 @@ function dayHeading(key) {
   return date.getDate() + " " + monthShortFromKey(key) + " " + date.getFullYear()
 }
 
-function colorFor(name, accent) {
-  var palette = ["#9ece6a", "#e0af68", "#f7768e", "#bb9af7", "#7dcfff", "#ff9e64", "#73daca", "#c0caf5"]
+// Fixed roles, in order. A game is assigned one role and keeps it. A new theme
+// supplies that role's own hex. Nothing here shifts hue or saturation.
+var paletteRoles = [
+  "red", "orange", "yellow", "green", "cyan", "magenta", "brown",
+  "bright_red", "bright_yellow", "bright_green", "bright_cyan", "bright_magenta", "bright_blue"
+]
+
+function defaultPalette() {
+  return {
+    red: "#f7768e",
+    orange: "#eb927b",
+    yellow: "#e0af68",
+    green: "#9ece6a",
+    cyan: "#449dab",
+    magenta: "#ad8ee6",
+    brown: "#75493d",
+    bright_red: "#ff7a93",
+    bright_yellow: "#ff9e64",
+    bright_green: "#b9f27c",
+    bright_cyan: "#0db9d7",
+    bright_magenta: "#bb9af7",
+    bright_blue: "#7da6ff",
+    accent: "#7aa2f7"
+  }
+}
+
+function plainHex(color) {
+  var text = String(color || "").trim()
+  var argb = text.match(/^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{6})$/)
+  if (argb) return "#" + argb[2]
+  var match = text.match(/^#([0-9A-Fa-f]{6})$/)
+  if (match) return "#" + match[1]
+  var rgb = text.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i)
+  if (!rgb) return ""
+  function byte(value) {
+    var hex = Math.max(0, Math.min(255, Number(value) || 0)).toString(16)
+    return hex.length < 2 ? "0" + hex : hex
+  }
+  return "#" + byte(rgb[1]) + byte(rgb[2]) + byte(rgb[3])
+}
+
+function parsePalette(text, accent) {
+  var found = {}
+  var lines = String(text || "").split("\n")
+  var i
+  for (i = 0; i < lines.length; i++) {
+    var match = lines[i].match(/^\s*([A-Za-z0-9_]+)\s*=\s*["']?(#[0-9A-Fa-f]{6})["']?/)
+    if (match) found[match[1]] = match[2]
+  }
+  var fallback = defaultPalette()
+  var colors = {}
+  for (i = 0; i < paletteRoles.length; i++) {
+    var role = paletteRoles[i]
+    colors[role] = found[role] || fallback[role]
+  }
+  colors.accent = plainHex(accent) || found.accent || fallback.accent
+  return colors
+}
+
+function roleFor(name) {
   var hash = 0
   var text = String(name || "")
   var i
   for (i = 0; i < text.length; i++) hash = (hash * 33 + text.charCodeAt(i)) >>> 0
-  var index = hash % (palette.length + 1)
-  if (index === 0) return accent
-  return palette[index - 1]
+  return paletteRoles[hash % paletteRoles.length]
+}
+
+// The most time in the whole log. A tie keeps the name that sorts first.
+function mostPlayed(log) {
+  var totals = {}
+  var days = log && log.days ? log.days : {}
+  var key
+  for (key in days) {
+    var games = gamesOn(log, key)
+    var i
+    for (i = 0; i < games.length; i++)
+      totals[games[i].name] = (totals[games[i].name] || 0) + games[i].seconds
+  }
+  var best = ""
+  var bestSeconds = 0
+  var name
+  for (name in totals) {
+    var seconds = totals[name]
+    if (seconds > bestSeconds || (seconds === bestSeconds && name < best)) {
+      best = name
+      bestSeconds = seconds
+    }
+  }
+  return best
+}
+
+function colorFor(name, palette, leader) {
+  var colors = palette && palette.accent ? palette : defaultPalette()
+  if (leader && String(name || "") === String(leader)) return colors.accent
+  var role = roleFor(name)
+  return colors[role] || defaultPalette()[role]
 }
 
 function weekEndFor(dayKey, todayKey) {
@@ -269,9 +369,10 @@ function weekEndFor(dayKey, todayKey) {
 }
 
 function heatStartFor(dayKey, todayKey) {
+  var span = heatMonthCount()
   var current = monthIndex(todayKey)
   var target = monthIndex(dayKey)
   if (target > current) target = current
-  var steps = Math.max(0, current - target - 5)
-  return fromMonthIndex(current - steps - 5)
+  var steps = Math.max(0, current - target - (span - 1))
+  return fromMonthIndex(current - steps - (span - 1))
 }
