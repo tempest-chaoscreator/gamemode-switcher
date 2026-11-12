@@ -109,13 +109,13 @@ Panel {
       return null
     }
 
-    // A button on another screen is not a click on this one. A target
-    // with no window still counts, matching the shell's own filter.
+    // Same rule as the shell bar. A target with no window is not on this
+    // screen, so a click must not be offered to it.
     function targetBelongsToWindow(target, window) {
       if (!target || !window) return false
       var attached = target.QsWindow
-      if (!attached || !attached.window) return true
-      return attached.window === window
+      var owner = attached ? attached.window : null
+      return owner === window
     }
 
     function collect(item, out, seen) {
@@ -185,7 +185,7 @@ Panel {
         PanelHero {
           width: parent.width
           title: "Game Mode"
-          meta: root.gameModeActive ? "Optimized for play" : "Clean gaming session"
+          meta: root.gameModeActive ? "Optimized for play" : "Ready to play"
           foreground: root.foreground
           fontFamily: root.fontFamily
           iconOpacity: root.gameModeActive ? 1.0 : 0.7
@@ -199,15 +199,65 @@ Panel {
               font.family: root.fontFamily
             }
           }
+          // The stock detail pill lives on the title line. This hero centers
+          // its trailing control on the whole block, so that pill sat above
+          // the switch. The status and the switch are one control instead.
           trailingControl: Component {
-            ToggleSwitch {
-              checked: root.gameModeActive
-              foreground: root.foreground
-              accent: Color.accent
-              onToggled: {
-                if (root.hostWidget && root.hostWidget.toggleGameMode) root.hostWidget.toggleGameMode()
-                else root.setGameMode(!root.gameModeActive)
-                if (!root.gameModeActive) root.close()
+            Item {
+              id: modeControls
+              readonly property int gap: Style.space(8)
+              implicitWidth: statusPill.width + gap + modeSwitch.implicitWidth
+              implicitHeight: Math.max(statusPill.height, modeSwitch.implicitHeight)
+              width: implicitWidth
+              height: implicitHeight
+
+              TextMetrics {
+                id: pillMetrics
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                font.bold: true
+                text: "Off"
+              }
+
+              BorderSurface {
+                id: statusPill
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.ceil(pillMetrics.advanceWidth) + Style.space(10)
+                height: modeSwitch.trackHeight
+                color: "transparent"
+                borderSpec: Border.controlSpec("normal", root.foreground, Color.accent)
+                radius: Style.cornerRadius
+
+                Text {
+                  textFormat: Text.PlainText
+                  anchors.centerIn: parent
+                  anchors.horizontalCenterOffset: (statusPill.contentLeftInset - statusPill.contentRightInset) / 2
+                  anchors.verticalCenterOffset: (statusPill.contentTopInset - statusPill.contentBottomInset) / 2
+                  text: root.gameModeActive ? "On" : "Off"
+                  color: Qt.darker(root.foreground, 1.4)
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+              }
+
+              ToggleSwitch {
+                id: modeSwitch
+                anchors.left: statusPill.right
+                anchors.leftMargin: modeControls.gap
+                anchors.verticalCenter: parent.verticalCenter
+                checked: root.gameModeActive
+                foreground: root.foreground
+                accent: Color.accent
+                onToggled: {
+                  // The flag file has not flipped yet. Read the current side
+                  // first, or the panel would stay open when entering.
+                  var turningOn = !root.gameModeActive
+                  if (root.hostWidget && root.hostWidget.toggleGameMode) root.hostWidget.toggleGameMode()
+                  else root.setGameMode(turningOn)
+                  if (turningOn) root.close()
+                }
               }
             }
           }
@@ -229,7 +279,7 @@ Panel {
           spacing: Style.space(10)
 
           PanelSectionHeader {
-            text: "SESSION"
+            text: root.gameModeActive ? "SESSION" : "WHILE ON"
             foreground: root.foreground
             fontFamily: root.fontFamily
           }
@@ -237,7 +287,7 @@ Panel {
           Toggle {
             width: parent.width
             label: "Lock system keys"
-            description: "Block Super shortcuts and Alt+Tab so they don't pull you out of the game. Workspaces 1–10, copy/paste/cut, and Super+M stay available. Super+Alt+G leaves Game Mode."
+            description: "Block Super shortcuts and Alt+Tab so they don't pull you out of the game. Workspaces 1–10, select all, copy/paste/cut, and Super+M stay available. Super+Alt+G leaves Game Mode."
             checked: root.lockKeys
             foreground: root.foreground
             accent: Color.accent
@@ -245,9 +295,12 @@ Panel {
             onClicked: root.setLockKeys(!root.lockKeys)
           }
 
+          // These are what the session applies. While Game Mode is off they
+          // are a preview, not the live desktop.
           Row {
             width: parent.width
             spacing: Style.space(20)
+            opacity: root.gameModeActive ? 1 : 0.7
 
             Column {
               width: (parent.width - parent.spacing) / 2
@@ -278,6 +331,7 @@ Panel {
     spacing: Style.space(8)
 
     Text {
+      id: labelText
       textFormat: Text.PlainText
       text: label
       color: root.foreground
@@ -287,11 +341,12 @@ Panel {
     }
 
     Item {
-      width: Math.max(0, parent.width - parent.children[0].implicitWidth - parent.children[2].implicitWidth - parent.spacing * 2)
+      width: Math.max(0, parent.width - labelText.implicitWidth - valueText.implicitWidth - parent.spacing * 2)
       height: 1
     }
 
     Text {
+      id: valueText
       textFormat: Text.PlainText
       text: value
       color: root.foreground

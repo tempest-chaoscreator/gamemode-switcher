@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "tempest.gamemode",
   "name": "Game Mode",
-  "version": "1.4.0",
+  "version": "1.4.6",
   "author": "Tempest",
   "license": "MIT",
   "homepage": "https://github.com/tempest-chaoscreator/gamemode-switcher",
@@ -25,7 +25,7 @@
         "key": "lockKeys",
         "type": "boolean",
         "label": "Lock system keys",
-        "description": "While Game Mode is on, suppress Hyprland Super binds and Alt+Tab so they do not steal input from games. Workspace switching (Super+1–0), universal copy/paste/cut (Super+C/V/X), and the mixer scratchpad (Super+M) stay available. Super+Alt+G still leaves Game Mode.",
+        "description": "While Game Mode is on, suppress Hyprland Super binds and Alt+Tab so they do not steal input from games. Workspace switching (Super+1–0), select all (Super+A), universal copy/paste/cut (Super+C/V/X), and the mixer scratchpad (Super+M) stay available. Super+Alt+G still leaves Game Mode.",
         "defaultValue": true
       }
     ]

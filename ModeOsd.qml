@@ -25,8 +25,10 @@ Item {
   readonly property int gap: Style.space(16)
   readonly property int messageGap: Math.round(root.gap * 2 / 3)
   readonly property int maxMessageWidth: Style.space(190)
-  readonly property int iconInkWidth: Math.ceil(iconMetrics.tightBoundingRect.width)
-  readonly property int messageWidth: Math.min(Math.ceil(messageMetrics.advanceWidth), root.maxMessageWidth)
+  // "off" is wider than "on", and the two glyphs differ. Pin both so the card
+  // stays one size when the mode flips.
+  readonly property int iconInkWidth: Math.ceil(Math.max(iconOnMetrics.tightBoundingRect.width, iconOffMetrics.tightBoundingRect.width))
+  readonly property int messageWidth: Math.min(Math.ceil(Math.max(messageOnMetrics.advanceWidth, messageOffMetrics.advanceWidth)), root.maxMessageWidth)
   readonly property int contentWidth: root.iconInkWidth + root.messageGap + root.messageWidth
 
   function show(on) {
@@ -54,10 +56,34 @@ Item {
   }
 
   TextMetrics {
+    id: messageOnMetrics
+    font: messageMetrics.font
+    text: "Game Mode on"
+  }
+
+  TextMetrics {
+    id: messageOffMetrics
+    font: messageMetrics.font
+    text: "Game Mode off"
+  }
+
+  TextMetrics {
     id: iconMetrics
     font.family: Style.font.family
     font.pixelSize: Style.font.displayLarge
     text: root.icon
+  }
+
+  TextMetrics {
+    id: iconOnMetrics
+    font: iconMetrics.font
+    text: root.iconOn
+  }
+
+  TextMetrics {
+    id: iconOffMetrics
+    font: iconMetrics.font
+    text: root.iconOff
   }
 
   OverlayWindow {

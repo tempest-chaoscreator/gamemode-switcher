@@ -4,7 +4,7 @@ Private fork of [silvaio/gamemode-switcher](https://github.com/silvaio/gamemode-
 
 - Do-not-disturb, stay-awake, night light off, performance power profile
 - Disable Hyprland animations, blur, shadows, and gaps — then restore the previous values on exit
-- **Lock system keys** (on by default): suppress Super binds and Alt+Tab so they don't pull you out of a game. Super+1–0, copy/paste/cut, volume/brightness, Super+M, and Super+Alt+G stay available
+- **Lock system keys** (on by default): suppress Super binds and Alt+Tab so they don't pull you out of a game. Super+1–0, select all, copy/paste/cut, volume/brightness, Super+M, and Super+Alt+G stay available
 
 The bar stays. Left-click the chip to open it. Right-click to enter or leave.
 
@@ -34,13 +34,13 @@ The chip uses `nf-md-microsoft_xbox_controller` in the theme accent while Game M
 
 ## Play time
 
-While Game Mode is on, time in a focused game is written to `~/.local/state/omarchy/gamemode/playtime.json` on this machine. A game is a Steam app (`steam_app_*`) or a native class or title from `~/.config/hypr/windows.lua`. The Steam client itself is not counted.
+While Game Mode is on, time in a focused game is written under the state directory: `$XDG_STATE_HOME/omarchy/gamemode` when that variable is set, otherwise `~/.local/state/omarchy/gamemode`. The log file there is `playtime.json`. A game is a Steam app (`steam_app_*`) or a native class or title from `~/.config/hypr/windows.lua`. The Steam client itself is not counted.
 
-The chip opens on the last 7 days. `Day`, `Week`, and `Total` switch the page. `<` and `>` move one day, one week, or one month. A day on the week chart or the heatmap opens that day. The three pages share one height, so the chip stays put while you move through the log.
+The chip opens on the last 7 days. `Day`, `Week`, and `Total` switch the page. `<` and `>` move one day, one week, or one month. A day on the week chart or the heatmap opens that day. Days that have not happened yet keep the empty-day color, do not open, and are left out of the per-day average. Today is outlined. The three pages share one height, so the chip stays put while you move through the log.
 
-The game with the most time in the log uses the theme accent. Every other game keeps one palette role, such as green, and the week bar and the day ring both use that role's hex from the current theme. The heatmap gives every month its own columns, with a gap between months, and shows four months at a time.
+The game with the most time in the log uses the theme accent. Every other game keeps one palette role, such as green, and the week bar and the day ring both use that role's hex from the current theme. The heatmap gives every month its own columns and shows four months at a time. A week that crosses a month stays as two columns, and the other month's days in that week are dim, so the months stay separate without an empty gap.
 
-The watcher follows Hyprland's focus socket. It is niced, uses idle disk priority, and saves about once a minute. It does not run inside the game.
+The watcher follows Hyprland's focus socket. A title change on the focused window counts. A title change on a background window does not, and neither does a title event that arrives before that window's address. It is niced, uses idle disk priority, and saves about once a minute. If the socket drops on a Hyprland reload, the watcher reconnects and keeps logging. It does not run inside the game.
 
 ## Key lock
 
@@ -49,11 +49,15 @@ On by default. Entering Game Mode switches Hyprland into a `tempest-gamemode` su
 Still available:
 
 - Super+1 through Super+0 — workspace switching
-- Super+C / Super+V / Super+X — universal copy / paste / cut
+- Super+A / Super+C / Super+V / Super+X — select all, and universal copy / paste / cut. In a terminal, copy and paste are Ctrl+Shift+C and Ctrl+Shift+V
 - Super+M — mixer scratchpad
-- Volume, brightness, media keys, screenshot (Print), lid switch
+- Super+Ctrl+L — lock the screen
+- Volume, brightness, media keys, and the power key. When Omarchy registers that shortcut, the key talks to the shell directly and the on-screen display still appears
+- Screenshot (Print) and the lid switch
 - Super+Alt+G — leave Game Mode
 - Right-click the chip — always works
+
+A Hyprland reload keeps an open session. The key lock comes back only if it was on.
 
 Turn the lock off from the chip if you want desktop binds while Game Mode is optimizing everything else.
 
@@ -63,7 +67,7 @@ Do not add a personal `gamemode` submap in `bindings.lua`. It fights this one.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `lockKeys` | `true` | Enter Game Mode suppresses Hyprland Super binds and Alt+Tab. Workspaces 1–10, copy/paste/cut, and Super+M stay available. |
+| `lockKeys` | `true` | Enter Game Mode suppresses Hyprland Super binds and Alt+Tab. Workspaces 1–10, select all, copy/paste/cut, and Super+M stay available. |
 
 ## Dependencies
 

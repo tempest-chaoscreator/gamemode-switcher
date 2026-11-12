@@ -24,7 +24,6 @@ Item {
   readonly property int letterH: Style.space(16)
   readonly property int rowH: Style.space(28)
   readonly property int heatGap: Style.space(3)
-  readonly property int heatBreak: Style.space(8)
   readonly property int heatLabelW: Style.space(32)
   property var gamePalette: ({})
   readonly property int monthLabelH: Style.space(16)
@@ -78,7 +77,7 @@ Item {
       var words = PlayLog.formatWords(PlayLog.dayTotal(log, dayKey))
       return selectedName !== "" ? words + " · " + selectedName : words
     }
-    if (page === "total") return PlayLog.rangeSummary(log, PlayLog.heatKeys(heatCols))
+    if (page === "total") return PlayLog.rangeSummary(log, PlayLog.heatKeys(heatCols, todayKey))
     return PlayLog.rangeSummary(log, weekKeys)
   }
   readonly property bool canBack: {
@@ -94,23 +93,11 @@ Item {
     var latestStart = PlayLog.addMonthsKey(todayKey.substring(0, 8) + "01", 1 - PlayLog.heatMonthCount())
     return heatMonthKey < latestStart
   }
-  readonly property int heatDataCols: {
-    var count = 0
-    var i
-    for (i = 0; i < heatCols.length; i++) if (!heatCols[i].spacer) count++
-    return Math.max(1, count)
-  }
-  readonly property int heatSpacerCount: {
-    var count = 0
-    var i
-    for (i = 0; i < heatCols.length; i++) if (heatCols[i].spacer) count++
-    return count
-  }
   readonly property int heatCell: {
-    var gaps = Math.max(0, heatCols.length - 1)
+    var cols = Math.max(1, heatCols.length)
+    var gaps = Math.max(0, cols - 1)
     var gridW = Math.max(1, width - heatLabelW - Style.space(8))
-    var used = heatSpacerCount * heatBreak + gaps * heatGap
-    var byW = Math.floor((gridW - used) / heatDataCols)
+    var byW = Math.floor((gridW - gaps * heatGap) / cols)
     var gridH = bodyH - monthLabelH - legendH - Style.space(12)
     var byH = Math.floor((gridH - 6 * heatGap) / 7)
     return Math.max(6, Math.min(byW, byH))
@@ -138,12 +125,15 @@ Item {
     var games = PlayLog.gamesOn(log, dayKey)
     dayGames = games
     var keep = false
+    var previewOk = false
     var i
     for (i = 0; i < games.length; i++) {
       if (games[i].name === selectedName) keep = true
+      if (games[i].name === previewName) previewOk = true
     }
     if (!keep) selectedName = games.length ? games[0].name : ""
-    previewName = ""
+    // A log save used to clear the row under the pointer once a minute.
+    if (!previewOk) previewName = ""
   }
 
   function openDay(key) {
@@ -188,7 +178,7 @@ Item {
     if (index < 0 || index >= weekKeys.length) return 0
     var seconds = PlayLog.dayTotal(log, weekKeys[index])
     if (seconds <= 0 || weekMaxSeconds <= 0) return 0
-    return Math.max(2, seconds / weekMaxSeconds * plotHeight)
+    return Math.round(Math.max(2, seconds / weekMaxSeconds * plotHeight))
   }
 
   function applyPalette(text) {
@@ -202,15 +192,13 @@ Item {
   }
 
   function columnOffset(index) {
-    var x = 0
-    var i
-    for (i = 0; i < index && i < heatCols.length; i++)
-      x += (heatCols[i].spacer ? heatBreak : heatCell) + heatGap
-    return x
+    return index * (heatCell + heatGap)
   }
 
   // Largest game sits on the bottom of the column. Heights share the same
   // scale as the full day bar, and the colors match the day ring.
+  // Heights sum to the bar. Rounding used to make the stack taller than
+  // the bar, and the clip then cut off the largest game at the bottom.
   function barSegments(index, plotHeight) {
     var full = barHeight(index, plotHeight)
     if (full <= 0) return []
@@ -227,15 +215,27 @@ Item {
       gap = 0
       usable = full
     }
-    var heights = []
-    var used = 0
-    for (i = 0; i < count; i++) {
-      var piece = Math.max(1, Math.round(usable * games[i].seconds / total))
-      heights.push(piece)
-      used += piece
+    if (count > usable) {
+      games = games.slice(0, usable)
+      count = games.length
+      total = 0
+      for (i = 0; i < count; i++) total += games[i].seconds
+      if (total <= 0) return []
+      gap = 0
+      usable = full
     }
-    heights[0] += full - (used + gap * (count - 1))
-    if (heights[0] < 1) heights[0] = 1
+    var heights = []
+    var assigned = 0
+    for (i = 0; i < count; i++) {
+      var remain = count - i - 1
+      var piece = i === count - 1 ? usable - assigned : Math.round(usable * games[i].seconds / total)
+      if (piece < 1) piece = 1
+      var maxPiece = usable - assigned - remain
+      if (piece > maxPiece) piece = maxPiece
+      if (piece < 1) piece = 1
+      heights.push(piece)
+      assigned += piece
+    }
     var out = []
     var y = 0
     for (i = count - 1; i >= 0; i--) {
@@ -258,7 +258,13 @@ Item {
   }
 
   function heatFill(day) {
-    if (!day || !day.inRange) return Qt.rgba(foreground.r, foreground.g, foreground.b, 0.04)
+    // Out of this month. Dimmer than a day that simply has no play.
+    if (!day || !day.inRange)
+      return Qt.rgba(foreground.r, foreground.g, foreground.b, 0.04)
+    // Still this month. A day that has not happened is not clickable, and it
+    // uses the empty-day color so the month stays one block.
+    if (day.ymd && day.ymd > todayKey)
+      return levelColor(0)
     return levelColor(PlayLog.bucket(PlayLog.dayTotal(log, day.ymd)))
   }
 
@@ -312,7 +318,9 @@ Item {
     printErrors: false
     onLoaded: root.applyLog(text())
     onLoadFailed: root.applyLog("")
-    onFileChanged: reload()
+    // The watcher rewrites the log about once a minute. Parsing it while the
+    // chip is closed rebuilds every chart for a panel nobody is looking at.
+    onFileChanged: if (root.opened) reload()
   }
 
   component SquareButton: Button {
@@ -597,14 +605,15 @@ Item {
 
               Rectangle {
                 id: cell
-                property bool spacer: !!(modelData && modelData.spacer)
-                property var day: !spacer && modelData && modelData.days ? modelData.days[parent.row] : null
-                property bool playable: !!(day && day.inRange && day.ymd)
+                property var day: modelData && modelData.days ? modelData.days[parent.row] : null
+                property bool future: !!(day && day.ymd && day.ymd > root.todayKey)
+                property bool playable: !!(day && day.inRange && day.ymd && !future)
+                property bool today: !!(day && day.ymd && day.ymd === root.todayKey)
 
-                width: spacer ? root.heatBreak : root.heatCell
+                width: root.heatCell
                 height: root.heatCell
-                color: spacer ? "transparent" : root.heatFill(day)
-                border.width: playable && root.hoverKey === day.ymd ? 1 : 0
+                color: root.heatFill(day)
+                border.width: cell.today || (playable && root.hoverKey === day.ymd) ? 1 : 0
                 border.color: root.accent
 
                 MouseArea {
@@ -650,7 +659,7 @@ Item {
 
         Text {
           textFormat: Text.PlainText
-          text: "more · over 6h"
+          text: "More · over 6h"
           color: root.foreground
           opacity: 0.65
           font.family: root.fontFamily
@@ -705,7 +714,7 @@ Item {
             if (total <= 0) return
             var angle = -Math.PI / 2
             var gap = games.length > 1 ? 0.05 : 0
-            ctx.globalAlpha = 1
+            var focusName = root.previewName !== "" ? root.previewName : root.selectedName
             for (i = 0; i < games.length; i++) {
               var sweep = games[i].seconds / total * Math.PI * 2
               var pad = sweep > gap ? gap / 2 : 0
@@ -713,9 +722,11 @@ Item {
               ctx.arc(cx, cy, mid, angle + pad, angle + sweep - pad, false)
               ctx.lineWidth = thick
               ctx.strokeStyle = root.gameColor(games[i].name)
+              ctx.globalAlpha = focusName === "" || games[i].name === focusName ? 1 : 0.28
               ctx.stroke()
               angle += sweep
             }
+            ctx.globalAlpha = 1
           }
 
           Connections {
@@ -725,6 +736,8 @@ Item {
             function onForegroundChanged() { donut.requestPaint() }
             function onAccentChanged() { donut.requestPaint() }
             function onGamePaletteChanged() { donut.requestPaint() }
+            function onPreviewNameChanged() { donut.requestPaint() }
+            function onSelectedNameChanged() { donut.requestPaint() }
           }
         }
 

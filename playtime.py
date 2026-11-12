@@ -2,7 +2,8 @@
 """Log focused game time while Game Mode is on.
 
 Blocks on Hyprland's focus socket. The process is started niced, with idle
-disk priority, and writes the log about once a minute. It never attaches to
+disk priority, and writes the log about once a minute. A dropped socket is
+reconnected, so a Hyprland reload does not end the log. It never attaches to
 the game.
 """
 
@@ -182,26 +183,63 @@ class Watcher:
         self.names = {}
         # Steam ids whose manifest was missing, so the stored name is still the title.
         self.unconfirmed = set()
+        self.lookup_at = {}
+        self.name_retry_s = 30.0
+        # Address of the focused window. Title events for any other window
+        # must not be logged as if this one renamed itself. activewindow is
+        # emitted before activewindowv2, so the address stays blank until
+        # that second event: a title line in between still names the
+        # previous window.
+        self.focus_address = ""
+        self.focus_class = ""
+
+    def note_focus(self, class_name, title, mono, wall):
+        self.focus_class = class_name or ""
+        self.focus_address = ""
+        self.set_focus(class_name, title, mono, wall)
+
+    def note_address(self, address):
+        self.focus_address = norm_address(address)
+
+    def note_title(self, address, title, mono, wall):
+        if not self.focus_address or norm_address(address) != self.focus_address:
+            return
+        self.set_focus(self.focus_class, title, mono, wall)
 
     def set_focus(self, class_name, title, mono, wall):
-        self._credit_until(mono, wall)
         found = classify(class_name, title, self.native_classes, self.native_titles)
         if found is None:
+            self._credit_until(mono, wall)
             self.focus = None
             return
         game_id, fallback = found
+        # The same game often renames its window several times a second.
+        # Closing the slice on each rename dropped every piece under a second,
+        # so a chatty title could record nothing. Keep the slice open.
+        if self.focus is not None and self.focus[0] == game_id:
+            # A later title must not rename the game. The one exception is a
+            # Steam id that arrived with no title at all: the chart would
+            # otherwise keep showing "steam:570" after the window named itself.
+            self._adopt_title(game_id, title)
+            return
         name = self._name(game_id, title or fallback)
         self._remember(game_id, name)
+        self._credit_until(mono, wall)
         self.focus = (game_id, name)
 
     def heartbeat(self, mono, wall):
         self._credit_until(mono, wall)
+        self._retry_names()
 
     def _name(self, game_id, title):
         # A missed Steam manifest is retried. The title stays until it answers,
         # then the manifest name is kept and the lookup stops.
         if game_id in self.names and game_id not in self.unconfirmed:
             return self.names[game_id]
+        now = time.monotonic()
+        if game_id in self.unconfirmed and now - self.lookup_at.get(game_id, 0) < self.name_retry_s:
+            return self.names.get(game_id) or (title or "").strip() or game_id
+        self.lookup_at[game_id] = now
         looked = ""
         if game_id.startswith("steam:"):
             looked = self.lookup(game_id.split(":", 1)[1]) or ""
@@ -215,6 +253,37 @@ class Watcher:
             if game_id.startswith("steam:"):
                 self.unconfirmed.add(game_id)
         return self.names[game_id]
+
+    def _retry_names(self):
+        if not self.unconfirmed:
+            return
+        now = time.monotonic()
+        for game_id in list(self.unconfirmed):
+            if now - self.lookup_at.get(game_id, 0) < self.name_retry_s:
+                continue
+            self.lookup_at[game_id] = now
+            appid = game_id.split(":", 1)[1] if game_id.startswith("steam:") else ""
+            looked = self.lookup(appid) if appid else ""
+            if not looked:
+                continue
+            self.unconfirmed.discard(game_id)
+            self.names[game_id] = looked
+            self._remember(game_id, looked)
+            if self.focus is not None and self.focus[0] == game_id:
+                self.focus = (game_id, looked)
+
+    def _adopt_title(self, game_id, title):
+        if game_id not in self.unconfirmed:
+            return
+        incoming = (title or "").strip()
+        if not incoming:
+            return
+        current = self.names.get(game_id, "")
+        if current and current != game_id:
+            return
+        self.names[game_id] = incoming
+        self._remember(game_id, incoming)
+        self.focus = (game_id, incoming)
 
     def _remember(self, game_id, name):
         current = self.log["games"].get(game_id)
@@ -276,6 +345,24 @@ def _pieces(elapsed, start_wall, end_wall):
     return out
 
 
+def take_lines(buffer, chunk):
+    """Split a socket read on newlines without cutting a UTF-8 character."""
+    if chunk:
+        buffer += chunk
+    lines = []
+    while b"\n" in buffer:
+        raw, buffer = buffer.split(b"\n", 1)
+        lines.append(raw.decode("utf-8", "replace").strip())
+    return buffer, lines
+
+
+def norm_address(value):
+    text = str(value or "").strip().lower()
+    if text.startswith("0x"):
+        text = text[2:]
+    return text
+
+
 def parse_activewindow(line):
     prefix = "activewindow>>"
     if not line.startswith(prefix):
@@ -285,15 +372,52 @@ def parse_activewindow(line):
     return class_name.strip(), title.strip()
 
 
+def parse_activewindowv2(line):
+    prefix = "activewindowv2>>"
+    if not line.startswith(prefix):
+        return None
+    return line[len(prefix):].strip()
+
+
+def parse_windowtitlev2(line):
+    """Hyprland 0.56 sends windowtitlev2 as ADDRESS,TITLE. windowtitle is the address only."""
+    prefix = "windowtitlev2>>"
+    if not line.startswith(prefix):
+        return None
+    payload = line[len(prefix):]
+    address, sep, title = payload.partition(",")
+    if not sep:
+        return None
+    return address.strip(), title.strip()
+
+
+def handle_line(watcher, line, mono, wall):
+    parsed = parse_activewindow(line)
+    if parsed is not None:
+        watcher.note_focus(parsed[0], parsed[1], mono, wall)
+        return
+    address = parse_activewindowv2(line)
+    if address is not None:
+        watcher.note_address(address)
+        return
+    titled = parse_windowtitlev2(line)
+    if titled is not None:
+        watcher.note_title(titled[0], titled[1], mono, wall)
+
+
 def initial_window():
     if os.environ.get("PLAYTIME_SKIP_INITIAL") == "1":
-        return "", ""
+        return "", "", ""
     try:
         raw = subprocess.check_output(["hyprctl", "activewindow", "-j"], text=True, timeout=2)
         data = json.loads(raw)
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-        return "", ""
-    return str(data.get("class") or ""), str(data.get("title") or "")
+        return "", "", ""
+    return (
+        str(data.get("class") or ""),
+        str(data.get("title") or ""),
+        str(data.get("address") or ""),
+    )
 
 
 def socket_path():
@@ -307,19 +431,84 @@ def socket_path():
     return os.path.join(runtime, "hypr", signature, ".socket2.sock")
 
 
-def run(watcher, log_path, active_flag):
-    path = socket_path()
-    if not path or not os.path.exists(path):
-        print("playtime: focus socket is missing", file=sys.stderr)
-        return 0
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+def _drain_wake(wake_r):
     try:
-        sock.connect(path)
-    except OSError as exc:
-        print(f"playtime: {exc}", file=sys.stderr)
-        return 0
-    sock.setblocking(False)
+        os.read(wake_r, 256)
+    except OSError:
+        pass
 
+
+def _flush(watcher, log_path):
+    now_m = time.monotonic()
+    watcher.heartbeat(now_m, datetime.now())
+    if watcher.dirty:
+        save_log(log_path, watcher.log)
+        watcher.dirty = False
+        watcher.saved_at = now_m
+
+
+def _wait_for_socket(active_flag, stopping, wake_r):
+    told = False
+    while not stopping["value"] and active_flag.exists():
+        path = socket_path()
+        if path and os.path.exists(path):
+            return path
+        if not told:
+            print("playtime: focus socket is missing", file=sys.stderr)
+            told = True
+        readable, _w, _x = select.select([wake_r], [], [], FLAG_WAIT_S)
+        if wake_r in readable:
+            _drain_wake(wake_r)
+    return ""
+
+
+def _adopt_snapshot(watcher):
+    # note_focus clears the address until activewindowv2. The snapshot
+    # address has to be applied after it, or a later title is ignored.
+    class_name, title, address = initial_window()
+    now_m = time.monotonic()
+    now_w = datetime.now()
+    watcher.note_focus(class_name, title, now_m, now_w)
+    watcher.note_address(address)
+    return now_m
+
+
+def _read_socket(sock, watcher, log_path, active_flag, wake_r, stopping):
+    buffer = b""
+    while not stopping["value"]:
+        if not active_flag.exists():
+            return "stop"
+        # Wake about once a second so a removed active flag is noticed quickly.
+        readable, _w, _x = select.select([sock, wake_r], [], [], FLAG_WAIT_S)
+        now_m = time.monotonic()
+        now_w = datetime.now()
+        if wake_r in readable:
+            _drain_wake(wake_r)
+            if stopping["value"]:
+                return "stop"
+        if sock in readable:
+            try:
+                chunk = sock.recv(65536)
+            except OSError:
+                return "drop"
+            if not chunk:
+                return "drop"
+            buffer, lines = take_lines(buffer, chunk)
+            for line in lines:
+                handle_line(watcher, line, now_m, now_w)
+        # A busy socket must not starve the open slice. Credit once a full
+        # second has gathered. Skip a shorter wake so a sub-second focus
+        # change stays on the slice instead of being dropped.
+        if watcher.slice_mono is None or (now_m - watcher.slice_mono) >= 1.0:
+            watcher.heartbeat(now_m, now_w)
+        if watcher.dirty and (now_m - watcher.saved_at) >= SAVE_EVERY_S:
+            save_log(log_path, watcher.log)
+            watcher.dirty = False
+            watcher.saved_at = now_m
+    return "stop"
+
+
+def run(watcher, log_path, active_flag):
     wake_r, wake_w = os.pipe()
     os.set_blocking(wake_w, False)
     signal.set_wakeup_fd(wake_w)
@@ -331,56 +520,49 @@ def run(watcher, log_path, active_flag):
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
 
-    class_name, title = initial_window()
-    now_m = time.monotonic()
-    now_w = datetime.now()
-    watcher.set_focus(class_name, title, now_m, now_w)
-    watcher.saved_at = now_m
-    buffer = ""
-
-    while not stopping["value"]:
-        if not active_flag.exists():
-            break
-        # Wake about once a second so a removed active flag is noticed quickly.
-        readable, _w, _x = select.select([sock, wake_r], [], [], FLAG_WAIT_S)
-        now_m = time.monotonic()
-        now_w = datetime.now()
-        if wake_r in readable:
+    announced = False
+    try:
+        while not stopping["value"] and active_flag.exists():
+            path = _wait_for_socket(active_flag, stopping, wake_r)
+            if not path:
+                break
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            connected = False
+            status = "drop"
             try:
-                os.read(wake_r, 256)
-            except OSError:
-                pass
-            if stopping["value"]:
+                try:
+                    sock.connect(path)
+                    connected = True
+                except OSError as exc:
+                    if not announced:
+                        print(f"playtime: {exc}", file=sys.stderr)
+                        announced = True
+                if connected:
+                    sock.setblocking(False)
+                    watcher.saved_at = _adopt_snapshot(watcher)
+                    status = _read_socket(sock, watcher, log_path, active_flag, wake_r, stopping)
+            finally:
+                sock.close()
+            if not connected:
+                readable, _w, _x = select.select([wake_r], [], [], FLAG_WAIT_S)
+                if wake_r in readable:
+                    _drain_wake(wake_r)
+                continue
+            if status != "drop":
                 break
-        if sock in readable:
-            try:
-                chunk = sock.recv(65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            buffer += chunk.decode("utf-8", "replace")
-            while "\n" in buffer:
-                line, buffer = buffer.split("\n", 1)
-                parsed = parse_activewindow(line.strip())
-                if parsed is None:
-                    continue
-                watcher.set_focus(parsed[0], parsed[1], now_m, now_w)
-        # A busy socket must not starve the open slice. Credit once a full
-        # second has gathered. Skip a shorter wake so a sub-second focus
-        # change stays on the slice instead of being dropped.
-        if watcher.slice_mono is None or (now_m - watcher.slice_mono) >= 1.0:
-            watcher.heartbeat(now_m, now_w)
-        if watcher.dirty and (now_m - watcher.saved_at) >= SAVE_EVERY_S:
-            save_log(log_path, watcher.log)
-            watcher.dirty = False
-            watcher.saved_at = now_m
-
-    watcher.heartbeat(time.monotonic(), datetime.now())
-    if watcher.dirty:
-        save_log(log_path, watcher.log)
-        watcher.dirty = False
-    return 0
+            # Downtime is not play. A Hyprland reload drops the socket and
+            # opens it again; keep this process and pick the log back up.
+            _flush(watcher, log_path)
+            watcher.focus = None
+            if not announced:
+                print("playtime: focus socket closed, reconnecting", file=sys.stderr)
+                announced = True
+        _flush(watcher, log_path)
+        return 0
+    finally:
+        signal.set_wakeup_fd(-1)
+        os.close(wake_r)
+        os.close(wake_w)
 
 
 def _exit_on_signal(_signum, _frame):
@@ -478,13 +660,60 @@ def self_check():
     late.heartbeat(30, start + timedelta(seconds=30))
     stored = late.log["games"].get("steam:570", {}).get("name")
     ok = _expect(f"title before manifest {stored}", stored == "Dota 2 - loading") and ok
-    late.set_focus("steam_app_570", "Dota 2", 40, start + timedelta(seconds=40))
+    # The real clock between these calls is milliseconds, so the 30s retry
+    # would still be waiting. The test asks for the retry now.
+    late.name_retry_s = 0
+    late._retry_names()
     stored = late.log["games"].get("steam:570", {}).get("name")
     ok = _expect(f"manifest replaced title {stored}", stored == "Dota 2") and ok
     late.set_focus("steam_app_570", "Dota 2 - hero", 50, start + timedelta(seconds=50))
     stored = late.log["games"].get("steam:570", {}).get("name")
     ok = _expect(f"manifest name stuck {stored}", stored == "Dota 2") and ok
     ok = _expect(f"manifest lookups {calls['n']}", calls["n"] == 2) and ok
+
+    spam_calls = {"n": 0}
+
+    def spam_lookup(_appid):
+        spam_calls["n"] += 1
+        return ""
+
+    spam = Watcher(classes, titles, spam_lookup)
+    spam.set_focus("steam_app_570", "Dota 2", 0, start)
+    spam.set_focus("steam_app_570", "Dota 2 - loading", 0.4, start + timedelta(milliseconds=400))
+    spam.set_focus("steam_app_570", "Dota 2 - menu", 0.8, start + timedelta(milliseconds=800))
+    spam.heartbeat(2, start + timedelta(seconds=2))
+    spam_seconds = spam.log["days"].get("2026-11-11", {}).get("steam:570")
+    ok = _expect(f"title spam kept the slice {spam.log['days']}", spam_seconds == 2) and ok
+    ok = _expect(f"title spam lookups {spam_calls['n']}", spam_calls["n"] == 1) and ok
+
+    blank_calls = {"n": 0}
+
+    def blank_lookup(_appid):
+        blank_calls["n"] += 1
+        return ""
+
+    blank = Watcher(classes, titles, blank_lookup)
+    blank.set_focus("steam_app_570", "", 0, start)
+    blank.set_focus("steam_app_570", "Dota 2", 0.4, start + timedelta(milliseconds=400))
+    blank.heartbeat(2, start + timedelta(seconds=2))
+    blank_name = blank.log["games"].get("steam:570", {}).get("name")
+    blank_seconds = blank.log["days"].get("2026-11-11", {}).get("steam:570")
+    ok = _expect(f"blank title adopted {blank_name}", blank_name == "Dota 2") and ok
+    ok = _expect(f"blank title kept the slice {blank.log['days']}", blank_seconds == 2) and ok
+    ok = _expect(f"blank title lookups {blank_calls['n']}", blank_calls["n"] == 1) and ok
+
+    flick = Watcher(classes, titles, lambda _appid: "")
+    flick.set_focus("dota2", "Dota 2", 0, start)
+    flick.set_focus("foot", "term", 0.4, start + timedelta(milliseconds=400))
+    flick.heartbeat(2, start + timedelta(seconds=2))
+    ok = _expect(f"sub-second leave dropped {flick.log['days']}", flick.log["days"] == {}) and ok
+
+    raw = "activewindow>>steam_app_570,Café\n".encode()
+    split = raw.index(bytes([0xC3])) + 1
+    buf, lines = take_lines(b"", raw[:split])
+    ok = _expect(f"partial utf-8 emitted {lines}", lines == []) and ok
+    _buf, lines = take_lines(buf, raw[split:])
+    ok = _expect(f"utf-8 line {lines}", lines == ["activewindow>>steam_app_570,Café"]) and ok
 
     rules = Path.home() / ".config/hypr/windows.lua"
     if rules.exists():
@@ -498,6 +727,33 @@ def self_check():
     line = parse_activewindow("activewindow>>steam_app_892970,Valheim")
     ok = _expect(f"event {line}", line == ("steam_app_892970", "Valheim")) and ok
     ok = _expect("other event", parse_activewindow("openwindow>>1") is None) and ok
+    ok = _expect(
+        "v2 is not v1",
+        parse_activewindow("activewindowv2>>55eacb3698c0") is None,
+    ) and ok
+    ok = _expect(
+        "address event",
+        parse_activewindowv2("activewindowv2>>55eacb3698c0") == "55eacb3698c0",
+    ) and ok
+    titled = parse_windowtitlev2("windowtitlev2>>55eacb3698c0,Café, loading")
+    ok = _expect(f"title event {titled}", titled == ("55eacb3698c0", "Café, loading")) and ok
+    ok = _expect("bare title event", parse_windowtitlev2("windowtitle>>55eacb3698c0") is None) and ok
+
+    titled_game = Watcher(["dota2"], ["^Stoneshard"], lambda _appid: "")
+    # activewindow, then the previous window's title, then activewindowv2,
+    # then the real title. The sandwiched title must not become the name.
+    handle_line(titled_game, "activewindow>>,", 0, start)
+    handle_line(titled_game, "windowtitlev2>>aaa,Wrong Game", 0.1, start + timedelta(milliseconds=100))
+    handle_line(titled_game, "activewindowv2>>0xABC", 0.1, start + timedelta(milliseconds=100))
+    handle_line(titled_game, "windowtitlev2>>abc,Stoneshard 0.9", 0.2, start + timedelta(milliseconds=200))
+    handle_line(titled_game, "windowtitlev2>>fff,Other Game", 0.4, start + timedelta(milliseconds=400))
+    titled_game.heartbeat(3, start + timedelta(seconds=3))
+    titled_name = titled_game.log["games"].get("title:^Stoneshard", {}).get("name")
+    titled_seconds = titled_game.log["days"].get("2026-11-11", {}).get("title:^Stoneshard")
+    ok = _expect(f"focused title rename {titled_name}", titled_name == "Stoneshard 0.9") and ok
+    ok = _expect(f"focused title seconds {titled_seconds}", titled_seconds == 3) and ok
+    ok = _expect("stale title ignored", "Wrong Game" not in str(titled_game.log["games"])) and ok
+    ok = _expect("background title ignored", "Other Game" not in str(titled_game.log["games"])) and ok
     ok = _expect("fast toggle", race_check()) and ok
 
     if ok:
@@ -670,6 +926,52 @@ def race_check():
             day = log.get("days", {}).get(datetime.now().date().isoformat(), {})
             if int(day.get("steam:570", 0) or 0) < 1:
                 print(f"race: session was not recorded {log.get('days')}", file=sys.stderr)
+                return False
+
+            # Closing the socket while the flag remains has to reconnect.
+            active.write_text("1", encoding="utf-8")
+            proc = _race_spawn(script, env)
+            procs.append(proc)
+            mark = len(clients)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and len(clients) <= mark:
+                time.sleep(0.02)
+            if len(clients) <= mark:
+                print("race: reconnect watcher never connected", file=sys.stderr)
+                return False
+            time.sleep(0.1)
+            # Snapshot the length before close. A reconnect during the close
+            # appends past this index, so it is not closed and not missed.
+            closed_at = len(clients)
+            for conn in clients[mark:closed_at]:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and len(clients) <= closed_at:
+                time.sleep(0.02)
+            if len(clients) <= closed_at:
+                print("race: watcher did not reconnect", file=sys.stderr)
+                return False
+            time.sleep(0.05)
+            for conn in clients[closed_at:]:
+                try:
+                    conn.sendall(b"activewindow>>dota2,Dota 2\n")
+                except OSError:
+                    pass
+            time.sleep(1.2)
+            if _race_finish(proc) is None:
+                print("race: reconnect watcher did not exit", file=sys.stderr)
+                return False
+            try:
+                log = json.loads(log_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"race: reconnect log unreadable ({exc})", file=sys.stderr)
+                return False
+            day = log.get("days", {}).get(datetime.now().date().isoformat(), {})
+            if int(day.get("class:dota2", 0) or 0) < 1:
+                print(f"race: reconnect was not recorded {log.get('days')}", file=sys.stderr)
                 return False
             return True
     finally:

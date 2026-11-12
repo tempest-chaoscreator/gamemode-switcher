@@ -192,14 +192,14 @@ function heatRangeLabel(startKey, span) {
 }
 
 // Each month owns its columns. A week that crosses a month boundary becomes
-// two columns, so the 1st always starts a column instead of sitting beside
-// the previous month's last days.
+// two columns, so the 1st starts a column and the other month's days in that
+// week stay dim. Those dim cells, plus the month name, separate the months.
+// There is no empty column between them.
 function heatColumns(startKey, span) {
   if (!span) span = heatMonthCount()
   var columns = []
   var month
   for (month = 0; month < span; month++) {
-    if (month > 0) columns.push({ label: "", days: [], spacer: true })
     var monthKey = addMonthsKey(startKey, month)
     var monthStart = parseYmd(monthKey)
     var monthEnd = addDays(parseYmd(addMonthsKey(monthKey, 1)), -1)
@@ -216,22 +216,26 @@ function heatColumns(startKey, span) {
         if (inRange && date.getDate() === 1) label = monthShortFromKey(key)
         days.push({ ymd: key, inRange: inRange })
       }
-      columns.push({ label: label, days: days, spacer: false })
+      columns.push({ label: label, days: days })
       cursor = addDays(cursor, 7)
     }
   }
   return columns
 }
 
-function heatKeys(columns) {
+// todayKey, when set, drops days that have not happened. Those cells stay on
+// the grid, but they must not dilute the per-day average.
+function heatKeys(columns, todayKey) {
   var keys = []
   var c
   var r
   for (c = 0; c < columns.length; c++) {
-    if (!columns[c] || columns[c].spacer) continue
+    if (!columns[c] || !columns[c].days) continue
     for (r = 0; r < columns[c].days.length; r++) {
-      if (columns[c].days[r].inRange && columns[c].days[r].ymd)
-        keys.push(columns[c].days[r].ymd)
+      var key = columns[c].days[r] && columns[c].days[r].ymd
+      if (!columns[c].days[r].inRange || !key) continue
+      if (todayKey && key > todayKey) continue
+      keys.push(key)
     }
   }
   return keys
@@ -310,8 +314,13 @@ function parsePalette(text, accent) {
   var lines = String(text || "").split("\n")
   var i
   for (i = 0; i < lines.length; i++) {
-    var match = lines[i].match(/^\s*([A-Za-z0-9_]+)\s*=\s*["']?(#[0-9A-Fa-f]{6})["']?/)
-    if (match) found[match[1]] = match[2]
+    // Six or eight digits. plainHex keeps #RRGGBB and treats #AARRGGBB as
+    // alpha plus RGB, so an eight-digit role cannot keep the alpha bytes.
+    var match = lines[i].match(/^\s*([A-Za-z0-9_]+)\s*=\s*["']?(#[0-9A-Fa-f]{6,8})["']?/)
+    if (match) {
+      var hex = plainHex(match[2])
+      if (hex) found[match[1]] = hex
+    }
   }
   var fallback = defaultPalette()
   var colors = {}
@@ -332,24 +341,32 @@ function roleFor(name) {
 }
 
 // The most time in the whole log. A tie keeps the name that sorts first.
+// One pass over the day buckets. gamesOn() would sort every day to get here.
 function mostPlayed(log) {
   var totals = {}
   var days = log && log.days ? log.days : {}
+  var games = log && log.games ? log.games : {}
   var key
   for (key in days) {
-    var games = gamesOn(log, key)
-    var i
-    for (i = 0; i < games.length; i++)
-      totals[games[i].name] = (totals[games[i].name] || 0) + games[i].seconds
+    var day = days[key]
+    if (!day) continue
+    var id
+    for (id in day) {
+      var seconds = Number(day[id]) || 0
+      if (seconds <= 0) continue
+      var named = games[id] && games[id].name
+      var name = named || id
+      totals[name] = (totals[name] || 0) + seconds
+    }
   }
   var best = ""
   var bestSeconds = 0
-  var name
-  for (name in totals) {
-    var seconds = totals[name]
-    if (seconds > bestSeconds || (seconds === bestSeconds && name < best)) {
-      best = name
-      bestSeconds = seconds
+  var label
+  for (label in totals) {
+    var total = totals[label]
+    if (total > bestSeconds || (total === bestSeconds && label < best)) {
+      best = label
+      bestSeconds = total
     }
   }
   return best

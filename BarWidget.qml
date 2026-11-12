@@ -11,7 +11,9 @@ BarWidget {
   moduleName: "tempest.gamemode"
 
   readonly property string helperPath: Qt.resolvedUrl("gamemode.sh").toString().replace(/^file:\/\//, "")
-  readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/omarchy/gamemode"
+  // Same directory as gamemode.sh and gamemode-submap.lua. The script-only
+  // GAMEMODE_STATE_DIR override is for tests and is not read here.
+  readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/gamemode"
 
   function truthy(value) {
     return value === true || value === 1 || value === "true" || value === "1"
@@ -46,6 +48,26 @@ BarWidget {
     if (panelLoader.item) panelLoader.item.toggle()
   }
 
+  // One IpcHandler target is claimed by a single widget. A shell call such
+  // as `show` would open the chip on whichever monitor registered first.
+  // Clicks stay on this widget: the icon under the pointer is the one to open.
+  function uiWidget() {
+    if (root.ownsFocusedScreen) return root
+    var items = root.bar && typeof root.bar.moduleWidgets === "function"
+      ? root.bar.moduleWidgets(root.moduleName) : null
+    if (!items) return root
+    var i
+    for (i = 0; i < items.length; i++) {
+      var item = items[i]
+      if (item && item !== root && item.ownsFocusedScreen) return item
+    }
+    return root
+  }
+
+  function openOnFocusedScreen() { root.uiWidget().open() }
+  function closeOnFocusedScreen() { root.uiWidget().close() }
+  function toggleOnFocusedScreen() { root.uiWidget().toggle() }
+
   function closeForPopoutSwitch() {
     if (panelLoader.item) panelLoader.item.closeForPopoutSwitch()
   }
@@ -61,13 +83,17 @@ BarWidget {
 
   // One widget is created per monitor, and each one sees the state change.
   // The alert and the play-time watcher belong on the screen being looked at.
+  // A widget that cannot name its monitor stays quiet while another one can,
+  // so two screens do not both draw the alert.
   readonly property bool ownsFocusedScreen: {
     var window = root.QsWindow.window
     var screen = window ? window.screen : null
     var monitor = screen ? Hyprland.monitorFor(screen) : null
     var focused = Hyprland.focusedMonitor
-    if (monitor && focused && monitor.name && focused.name)
+    if (focused && focused.name) {
+      if (!(monitor && monitor.name)) return false
       return monitor.name === focused.name
+    }
     var items = root.bar && typeof root.bar.moduleWidgets === "function"
       ? root.bar.moduleWidgets(root.moduleName) : [root]
     return !items.length || items[0] === root
@@ -88,22 +114,16 @@ BarWidget {
     if (osdLoader.item) osdLoader.item.show(on)
   }
 
-  function ingestStatus(line) {
-    var raw = String(line || "").trim()
-    if (!raw) return
-    try {
-      var parsed = JSON.parse(raw)
-      var next = parsed.active === true
-      if (root.osdArmed && next !== root.gameModeActive)
-        root.showModeOsd(next)
-      root.gameModeActive = next
-      root.osdArmed = true
-    } catch (e) {}
+  function ingestActive(on) {
+    var next = on === true
+    if (root.osdArmed && next !== root.gameModeActive)
+      root.showModeOsd(next)
+    root.gameModeActive = next
+    root.osdArmed = true
   }
 
   function refresh() {
-    statusProbe.running = false
-    statusProbe.running = true
+    activeFlag.reload()
   }
 
   // Enter and toggle both have to carry the key-lock setting. The script
@@ -154,20 +174,24 @@ BarWidget {
     onTriggered: root.ensureWatch()
   }
 
-  Process {
-    id: statusProbe
-    running: true
-    command: ["bash", root.helperPath, "status"]
-    stdout: SplitParser {
-      onRead: function(line) { root.ingestStatus(line) }
-    }
+  // The flag file is the whole on/off state. Reading it skips a shell and a
+  // hyprctl round trip. The directory watch exists so creating or deleting
+  // the flag is seen even when the file itself was not there to watch.
+  FileView {
+    id: activeFlag
+    path: root.stateDir + "/active"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.ingestActive(true)
+    onLoadFailed: root.ingestActive(false)
+    onFileChanged: reload()
   }
 
   FileView {
     path: root.stateDir
     watchChanges: true
     printErrors: false
-    onFileChanged: root.refresh()
+    onFileChanged: activeFlag.reload()
   }
 
   Loader {
@@ -190,11 +214,11 @@ BarWidget {
   IpcHandler {
     target: "tempest.gamemode"
 
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function show(): void { root.open() }
-    function hide(): void { root.close() }
-    function toggle(): void { root.toggle() }
+    function open(): void { root.openOnFocusedScreen() }
+    function close(): void { root.closeOnFocusedScreen() }
+    function show(): void { root.openOnFocusedScreen() }
+    function hide(): void { root.closeOnFocusedScreen() }
+    function toggle(): void { root.toggleOnFocusedScreen() }
     function enter(): void { root.enterGameMode() }
     function exit(): void { root.exitGameMode() }
     function toggleMode(): void { root.toggleGameMode() }

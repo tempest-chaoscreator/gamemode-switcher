@@ -12,6 +12,7 @@ SELF="$(readlink -f "$0")"
 PLUGIN_DIR="$(dirname "$SELF")"
 STATE_DIR="${GAMEMODE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/gamemode}"
 ACTIVE_FLAG="$STATE_DIR/active"
+KEYS_FLAG="$STATE_DIR/keys"
 RESTORE="$STATE_DIR/restore.json"
 PLAYTIME_PID="$STATE_DIR/playtime.pid"
 SUBMAP_LUA="$PLUGIN_DIR/gamemode-submap.lua"
@@ -148,16 +149,22 @@ keys_locked() {
 enter_key_lock() {
   hypr_available || return 0
   [[ -f "$SUBMAP_LUA" ]] || return 0
-  hyprctl eval "dofile([[${SUBMAP_LUA}]]); tempest_gamemode_keys('on')" >/dev/null 2>&1 || true
+  # The flag is what a later Hyprland reload reads. Write it only after the
+  # submap is actually in place, so a failed eval cannot re-lock later.
+  if hypr_eval "dofile([[${SUBMAP_LUA}]]); tempest_gamemode_keys('on')"; then
+    touch "$KEYS_FLAG"
+  fi
 }
 
 exit_key_lock() {
+  rm -f "$KEYS_FLAG"
   hypr_available || return 0
-  [[ -f "$SUBMAP_LUA" ]] || {
+  if [[ ! -f "$SUBMAP_LUA" ]]; then
     hyprctl eval 'hl.dispatch(hl.dsp.submap("reset"))' >/dev/null 2>&1 || true
     return 0
-  }
-  hyprctl eval "dofile([[${SUBMAP_LUA}]]); tempest_gamemode_keys('off')" >/dev/null 2>&1 || true
+  fi
+  hypr_eval "dofile([[${SUBMAP_LUA}]]); tempest_gamemode_keys('off')" || \
+    hyprctl eval 'hl.dispatch(hl.dsp.submap("reset"))' >/dev/null 2>&1 || true
 }
 
 power_profile() {
@@ -168,21 +175,6 @@ set_power_profile() {
   local profile="$1"
   [[ -n "$profile" ]] || return 0
   have powerprofilesctl && powerprofilesctl set "$profile" >/dev/null 2>&1 || true
-}
-
-set_bar_hidden() {
-  # `omarchy toggle bar on` means "turn bar-off on" — it HIDES the bar.
-  # Always drive the bar-off flag explicitly, then poke the toggles
-  # directory so the shell FileView re-probes. Deleting the flag alone
-  # can leave the running shell parked off-screen.
-  local toggles="$HOME/.local/state/omarchy/toggles"
-  mkdir -p "$toggles"
-  if [[ "$1" == "true" ]]; then
-    omarchy-toggle bar-off on
-  else
-    omarchy-toggle bar-off off
-  fi
-  touch "$toggles"
 }
 
 set_dnd() {
@@ -229,14 +221,12 @@ snapshot() {
   fi
 
   jq -cn \
-    --argjson barHidden "$([[ -f "$HOME/.local/state/omarchy/toggles/bar-off" ]] && echo true || echo false)" \
     --argjson dnd "$(dnd_on && echo true || echo false)" \
     --argjson nightlight "$(nightlight_on && echo true || echo false)" \
     --argjson stayAwake "$(stay_awake_on && echo true || echo false)" \
     --arg power "$(power_profile)" \
     --argjson hypr "$hypr_json" \
     '{
-      barHidden: $barHidden,
       dnd: $dnd,
       nightlight: $nightlight,
       stayAwake: $stayAwake,
@@ -245,35 +235,28 @@ snapshot() {
     }' >"$RESTORE"
 }
 
+# Visual overrides live in gamemode-submap.lua so a config reload can reapply
+# the same table. The keyword path is only for a Hyprland that rejects eval.
+apply_hypr_gaming() {
+  hypr_available || return 0
+  if [[ -f "$SUBMAP_LUA" ]] && hypr_eval "dofile([[${SUBMAP_LUA}]]); tempest_gamemode_apply()"; then
+    return 0
+  fi
+  hypr_set animations:enabled 0
+  hypr_set decoration:blur:enabled 0
+  hypr_set decoration:shadow:enabled 0
+  hypr_set general:gaps_in 0
+  hypr_set general:gaps_out 0
+  hypr_set general:border_size 1
+  hypr_set decoration:rounding 0
+}
+
 apply_gaming() {
   set_dnd on
   set_nightlight false
   set_stay_awake true
   set_power_profile performance
-
-  if hypr_available; then
-    hypr_eval 'hl.config({
-      animations = { enabled = false },
-      decoration = {
-        blur = { enabled = false },
-        shadow = { enabled = false },
-        rounding = 0
-      },
-      general = {
-        gaps_in = 0,
-        gaps_out = 0,
-        border_size = 1
-      }
-    })' || {
-      hypr_set animations:enabled 0
-      hypr_set decoration:blur:enabled 0
-      hypr_set decoration:shadow:enabled 0
-      hypr_set general:gaps_in 0
-      hypr_set general:gaps_out 0
-      hypr_set general:border_size 1
-      hypr_set decoration:rounding 0
-    }
-  fi
+  apply_hypr_gaming
 }
 
 restore_desktop() {
@@ -281,7 +264,8 @@ restore_desktop() {
   local json animations
   json="$(cat "$RESTORE")"
 
-  set_bar_hidden "$(jq -r '.barHidden // false' <<<"$json")"
+  # Game Mode does not hide the bar. Restoring that flag used to undo a
+  # bar toggle the user made while playing.
   if [[ "$(jq -r '.dnd // false' <<<"$json")" == "true" ]]; then
     set_dnd on
   else
@@ -429,6 +413,8 @@ _enter_locked() {
     apply_gaming
     if $do_lock_keys; then
       enter_key_lock
+    else
+      rm -f "$KEYS_FLAG"
     fi
     touch "$ACTIVE_FLAG"
   fi
@@ -436,16 +422,17 @@ _enter_locked() {
 }
 
 _exit_locked() {
-  # Flush the open slice before the active flag disappears.
+  # Flush the open slice before the active flag disappears. The flag has to
+  # be gone before restore: an empty snapshot reloads Hyprland, and a reload
+  # while the flag still exists runs tempest_gamemode_resume() and puts the
+  # gaming visuals back.
   stop_playtime
   exit_key_lock
+  rm -f "$ACTIVE_FLAG"
   if [[ -f "$RESTORE" ]]; then
     restore_desktop
-  else
-    # No snapshot (already exited, or enter failed mid-way): still unhide the bar.
-    set_bar_hidden false
   fi
-  rm -f "$ACTIVE_FLAG" "$RESTORE"
+  rm -f "$RESTORE"
 }
 
 cmd_enter() {
@@ -483,6 +470,12 @@ cmd_status() {
 }
 
 cmd_keys() {
+  # Wait out an enter or exit. Applying the lock after the session has already
+  # ended would turn the submap back on with Game Mode off.
+  hold_mode_lock || return 0
+  if [[ ! -f "$ACTIVE_FLAG" ]]; then
+    return 0
+  fi
   case "${1:-}" in
     on) enter_key_lock ;;
     off) exit_key_lock ;;
