@@ -220,7 +220,8 @@ snapshot() {
       }')"
   fi
 
-  jq -cn \
+  local tmp="$RESTORE.new"
+  if ! jq -cn \
     --argjson dnd "$(dnd_on && echo true || echo false)" \
     --argjson nightlight "$(nightlight_on && echo true || echo false)" \
     --argjson stayAwake "$(stay_awake_on && echo true || echo false)" \
@@ -232,7 +233,14 @@ snapshot() {
       stayAwake: $stayAwake,
       power: $power,
       hypr: $hypr
-    }' >"$RESTORE"
+    }' >"$tmp"
+  then
+    rm -f "$tmp"
+    return 1
+  fi
+  # Same directory, so the replace is atomic. A failed jq must not leave a
+  # truncated restore behind, or exit would put the desktop back wrong.
+  mv -f "$tmp" "$RESTORE"
 }
 
 # Visual overrides live in gamemode-submap.lua so a config reload can reapply
@@ -409,7 +417,15 @@ _enter_locked() {
   done
 
   if [[ ! -f "$ACTIVE_FLAG" ]]; then
-    snapshot
+    # A crash between snapshot and the flag leaves the original desktop in
+    # the restore file. Entering again must not photograph the half-applied
+    # session over it. A truncated file is not that snapshot.
+    if [[ -f "$RESTORE" ]] && ! jq -e 'type == "object"' "$RESTORE" >/dev/null 2>&1; then
+      rm -f "$RESTORE"
+    fi
+    if [[ ! -f "$RESTORE" ]]; then
+      snapshot || return 1
+    fi
     apply_gaming
     if $do_lock_keys; then
       enter_key_lock
@@ -493,7 +509,7 @@ case "${1:-}" in
   status) cmd_status ;;
   keys) shift; cmd_keys "$@" ;;
   ensure-watch) cmd_ensure_watch ;;
-  # Stops only the watcher. Exit uses this path; tests use it without touching Hyprland.
+  # Stops only the watcher. Exit calls stop_playtime() itself. This arm is the CLI and the tests.
   watch-stop) stop_playtime ;;
   *)
     echo "Usage: gamemode.sh enter [--no-lock-keys] | exit | toggle [--no-lock-keys] | status | keys on|off | ensure-watch | watch-stop" >&2

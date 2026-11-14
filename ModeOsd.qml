@@ -2,7 +2,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.Commons
-import qs.Commons as Commons
 import qs.Ui
 
 // Same card as omarchy.osd (bottom center, Style.space(67) off the edge).
@@ -19,7 +18,7 @@ Item {
   readonly property string iconOff: "󰖻"
   readonly property string icon: root.active ? root.iconOn : root.iconOff
   readonly property string message: root.active ? "Game Mode on" : "Game Mode off"
-  readonly property color iconColor: root.active ? Commons.Color.accent : Commons.Color.popups.text
+  readonly property color iconColor: root.active ? Color.accent : Color.popups.text
 
   readonly property int pad: Style.space(16)
   readonly property int gap: Style.space(16)
@@ -100,8 +99,8 @@ Item {
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.bottom: parent.bottom
       anchors.bottomMargin: Style.space(67)
-      color: Util.alpha(Commons.Color.background, 0.97)
-      borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
+      color: Util.alpha(Color.background, 0.97)
+      borderSpec: Border.surfaceSpec("popups", "border", Color.popups.border, Math.max(1, Style.space(2)))
       radius: Style.cornerRadius
       opacity: root.opened ? 1 : 0
 
@@ -119,7 +118,7 @@ Item {
 
           Text {
             textFormat: Text.PlainText
-            x: Math.round(-iconMetrics.tightBoundingRect.x)
+            x: Math.round((parent.width - iconMetrics.tightBoundingRect.width) / 2 - iconMetrics.tightBoundingRect.x)
             anchors.verticalCenter: parent.verticalCenter
             text: root.icon
             font: iconMetrics.font
@@ -133,7 +132,7 @@ Item {
           anchors.verticalCenter: parent.verticalCenter
           text: root.message
           font: messageMetrics.font
-          color: Commons.Color.popups.text
+          color: Color.popups.text
           elide: Text.ElideRight
           maximumLineCount: 1
         }

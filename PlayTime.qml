@@ -68,14 +68,18 @@ Item {
     return ""
   }
   readonly property string summaryLeftText: {
-    if (page === "day") return dayKey ? PlayLog.dayHeading(dayKey) : ""
+    if (page === "day") {
+      if (!dayKey) return ""
+      var heading = PlayLog.dayHeading(dayKey)
+      return dayKey === todayKey ? heading + " · Today" : heading
+    }
     if (page === "total") return heatMonthKey ? PlayLog.heatRangeLabel(heatMonthKey, PlayLog.heatMonthCount()) : ""
     return weekEndKey ? PlayLog.weekLabel(weekEndKey, todayKey) : ""
   }
   readonly property string summaryRightText: {
     if (page === "day") {
-      var words = PlayLog.formatWords(PlayLog.dayTotal(log, dayKey))
-      return selectedName !== "" ? words + " · " + selectedName : words
+      var duration = PlayLog.formatDuration(PlayLog.dayTotal(log, dayKey))
+      return selectedName !== "" ? duration + " · " + selectedName : duration
     }
     if (page === "total") return PlayLog.rangeSummary(log, PlayLog.heatKeys(heatCols, todayKey))
     return PlayLog.rangeSummary(log, weekKeys)
@@ -113,6 +117,7 @@ Item {
     heatCols = PlayLog.heatColumns(heatMonthKey, PlayLog.heatMonthCount())
     hoverWeek = -1
     hoverKey = ""
+    previewName = ""
     page = "week"
     refreshDay()
   }
@@ -140,6 +145,7 @@ Item {
     if (!key) return
     hoverWeek = -1
     hoverKey = ""
+    previewName = ""
     dayKey = key
     page = "day"
   }
@@ -155,6 +161,7 @@ Item {
     }
     hoverWeek = -1
     hoverKey = ""
+    previewName = ""
     page = next
   }
 
@@ -172,6 +179,7 @@ Item {
     }
     hoverWeek = -1
     hoverKey = ""
+    previewName = ""
   }
 
   function barHeight(index, plotHeight) {
@@ -232,7 +240,6 @@ Item {
       if (piece < 1) piece = 1
       var maxPiece = usable - assigned - remain
       if (piece > maxPiece) piece = maxPiece
-      if (piece < 1) piece = 1
       heights.push(piece)
       assigned += piece
     }
@@ -348,6 +355,7 @@ Item {
       width: root.controlH
       text: "<"
       dimmed: !root.canBack
+      enabled: root.canBack
       onClicked: root.step(-1)
     }
 
@@ -355,6 +363,7 @@ Item {
       width: root.controlH
       text: ">"
       dimmed: !root.canForward
+      enabled: root.canForward
       onClicked: root.step(1)
     }
 
@@ -366,7 +375,7 @@ Item {
     Row {
       id: pageGroup
       height: root.controlH
-      spacing: 0
+      spacing: -Style.normalBorderWidth
 
       SquareButton {
         width: root.pageButtonW
@@ -518,8 +527,8 @@ Item {
             height: root.letterH
             textFormat: Text.PlainText
             text: PlayLog.weekdayLetter(modelData)
-            color: root.foreground
-            opacity: 0.65
+            color: modelData === root.todayKey ? root.accent : root.foreground
+            opacity: modelData === root.todayKey ? 1 : 0.65
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             horizontalAlignment: Text.AlignHCenter
@@ -609,12 +618,19 @@ Item {
                 property bool future: !!(day && day.ymd && day.ymd > root.todayKey)
                 property bool playable: !!(day && day.inRange && day.ymd && !future)
                 property bool today: !!(day && day.ymd && day.ymd === root.todayKey)
+                property int level: {
+                  if (!(day && day.inRange && day.ymd) || future)
+                    return 0
+                  return PlayLog.bucket(PlayLog.dayTotal(root.log, day.ymd))
+                }
 
                 width: root.heatCell
                 height: root.heatCell
                 color: root.heatFill(day)
                 border.width: cell.today || (playable && root.hoverKey === day.ymd) ? 1 : 0
-                border.color: root.accent
+                // A full day is filled with the accent, so an accent outline
+                // would disappear. Use the foreground for that cell.
+                border.color: cell.level >= 5 ? root.foreground : root.accent
 
                 MouseArea {
                   anchors.fill: parent

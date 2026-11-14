@@ -153,8 +153,16 @@ def load_log(path):
     data.setdefault("version", 1)
     if not isinstance(data.get("games"), dict):
         data["games"] = {}
-    if not isinstance(data.get("days"), dict):
+    days = data.get("days")
+    if not isinstance(days, dict):
         data["days"] = {}
+    else:
+        # A non-dict bucket used to throw on the next credit and kill the
+        # watcher. Drop it. The next slice for that day starts clean.
+        for key, bucket in list(days.items()):
+            if not isinstance(bucket, dict):
+                print(f"playtime: dropping unreadable day {key}", file=sys.stderr)
+                days.pop(key, None)
     return data
 
 
@@ -321,8 +329,15 @@ class Watcher:
         if seconds <= 0:
             return
         self._remember(game_id, name)
-        bucket = self.log["days"].setdefault(day.isoformat(), {})
-        bucket[game_id] = int(bucket.get(game_id, 0) or 0) + seconds
+        key = day.isoformat()
+        bucket = self.log["days"].get(key)
+        if not isinstance(bucket, dict):
+            bucket = {}
+            self.log["days"][key] = bucket
+        previous = bucket.get(game_id, 0)
+        if not isinstance(previous, (int, float)):
+            previous = 0
+        bucket[game_id] = int(previous or 0) + seconds
         self.dirty = True
 
 
@@ -489,13 +504,17 @@ def _read_socket(sock, watcher, log_path, active_flag, wake_r, stopping):
         if sock in readable:
             try:
                 chunk = sock.recv(65536)
+            except BlockingIOError:
+                # select can wake early. That is not a dead socket.
+                chunk = None
             except OSError:
                 return "drop"
-            if not chunk:
-                return "drop"
-            buffer, lines = take_lines(buffer, chunk)
-            for line in lines:
-                handle_line(watcher, line, now_m, now_w)
+            if chunk is not None:
+                if not chunk:
+                    return "drop"
+                buffer, lines = take_lines(buffer, chunk)
+                for line in lines:
+                    handle_line(watcher, line, now_m, now_w)
         # A busy socket must not starve the open slice. Credit once a full
         # second has gathered. Skip a shorter wake so a sub-second focus
         # change stays on the slice instead of being dropped.
@@ -539,7 +558,12 @@ def run(watcher, log_path, active_flag):
                         announced = True
                 if connected:
                     sock.setblocking(False)
-                    watcher.saved_at = _adopt_snapshot(watcher)
+                    # Adopting the focused window can dirty the log. Keep the
+                    # existing save clock in that case so the new name is not
+                    # held for a fresh minute.
+                    stamp = _adopt_snapshot(watcher)
+                    if not watcher.dirty:
+                        watcher.saved_at = stamp
                     status = _read_socket(sock, watcher, log_path, active_flag, wake_r, stopping)
             finally:
                 sock.close()
@@ -552,11 +576,16 @@ def run(watcher, log_path, active_flag):
                 break
             # Downtime is not play. A Hyprland reload drops the socket and
             # opens it again; keep this process and pick the log back up.
+            # Wait before connecting again. A socket that accepts and then
+            # closes at once would otherwise spin this loop.
             _flush(watcher, log_path)
             watcher.focus = None
             if not announced:
                 print("playtime: focus socket closed, reconnecting", file=sys.stderr)
                 announced = True
+            readable, _w, _x = select.select([wake_r], [], [], FLAG_WAIT_S)
+            if wake_r in readable:
+                _drain_wake(wake_r)
         _flush(watcher, log_path)
         return 0
     finally:
@@ -605,6 +634,8 @@ def _expect(label, cond):
 
 
 def self_check():
+    import tempfile
+
     ok = True
     classes = ["dota2", "FTL.amd64"]
     titles = ["^Stoneshard"]
@@ -754,6 +785,23 @@ def self_check():
     ok = _expect(f"focused title seconds {titled_seconds}", titled_seconds == 3) and ok
     ok = _expect("stale title ignored", "Wrong Game" not in str(titled_game.log["games"])) and ok
     ok = _expect("background title ignored", "Other Game" not in str(titled_game.log["games"])) and ok
+    with tempfile.TemporaryDirectory() as tmp:
+        bad_path = Path(tmp) / "playtime.json"
+        bad_path.write_text(
+            '{"version":1,"games":{},"days":{"2026-11-11":5}}\n',
+            encoding="utf-8",
+        )
+        loaded = load_log(bad_path)
+        ok = _expect(f"load drops bad day {loaded['days']}", loaded["days"] == {}) and ok
+
+    noon = datetime(2026, 11, 11, 12, 0, 0)
+    broken = Watcher(classes, titles, lambda _appid: "")
+    broken.log["days"]["2026-11-11"] = 5
+    broken.set_focus("dota2", "Dota 2", 0, noon)
+    broken.heartbeat(30, noon + timedelta(seconds=30))
+    broken_day = broken.log["days"].get("2026-11-11", {}).get("class:dota2")
+    ok = _expect(f"bad day bucket {broken.log['days']}", broken_day == 30) and ok
+
     ok = _expect("fast toggle", race_check()) and ok
 
     if ok:

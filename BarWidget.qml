@@ -231,9 +231,10 @@ BarWidget {
     text: root.icon
     active: root.gameModeActive
     activeColor: Color.accent
-    tooltipText: root.gameModeActive
-      ? "Click to open — right-click to leave Game Mode"
-      : "Click to open — right-click to enter Game Mode"
+    tooltipText: (root.opened ? "Click to close" : "Click to open")
+      + (root.gameModeActive
+        ? " — right-click to leave Game Mode"
+        : " — right-click to enter Game Mode")
     onPressed: function(b) {
       if (b === Qt.RightButton) {
         root.toggleGameMode()

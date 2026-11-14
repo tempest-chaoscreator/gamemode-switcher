@@ -6,7 +6,7 @@ Private fork of [silvaio/gamemode-switcher](https://github.com/silvaio/gamemode-
 - Disable Hyprland animations, blur, shadows, and gaps — then restore the previous values on exit
 - **Lock system keys** (on by default): suppress Super binds and Alt+Tab so they don't pull you out of a game. Super+1–0, select all, copy/paste/cut, volume/brightness, Super+M, and Super+Alt+G stay available
 
-The bar stays. Left-click the chip to open it. Right-click to enter or leave.
+The bar stays. Left-click the chip to open or close it. Right-click to enter or leave.
 
 ## Install
 
@@ -36,7 +36,7 @@ The chip uses `nf-md-microsoft_xbox_controller` in the theme accent while Game M
 
 While Game Mode is on, time in a focused game is written under the state directory: `$XDG_STATE_HOME/omarchy/gamemode` when that variable is set, otherwise `~/.local/state/omarchy/gamemode`. The log file there is `playtime.json`. A game is a Steam app (`steam_app_*`) or a native class or title from `~/.config/hypr/windows.lua`. The Steam client itself is not counted.
 
-The chip opens on the last 7 days. `Day`, `Week`, and `Total` switch the page. `<` and `>` move one day, one week, or one month. A day on the week chart or the heatmap opens that day. Days that have not happened yet keep the empty-day color, do not open, and are left out of the per-day average. Today is outlined. The three pages share one height, so the chip stays put while you move through the log.
+The chip opens on the last 7 days. `Day`, `Week`, and `Total` switch the page. `<` and `>` move one day, one week, or one month. A day on the week chart or the heatmap opens that day. Days that have not happened yet keep the empty-day color, do not open, and are left out of the per-day average. Today is outlined. On the week chart, today's letter uses the accent, and the day page marks that date as today. The three pages share one height, so the chip stays put while you move through the log.
 
 The game with the most time in the log uses the theme accent. Every other game keeps one palette role, such as green, and the week bar and the day ring both use that role's hex from the current theme. The heatmap gives every month its own columns and shows four months at a time. A week that crosses a month stays as two columns, and the other month's days in that week are dim, so the months stay separate without an empty gap.
 

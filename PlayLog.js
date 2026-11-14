@@ -117,22 +117,6 @@ function formatDuration(seconds) {
   return hours + "h " + minutes + "m"
 }
 
-function formatWords(seconds) {
-  seconds = Math.max(0, Math.round(Number(seconds) || 0))
-  if (seconds <= 0) return "0 MINUTES"
-  var hours = Math.floor(seconds / 3600)
-  var minutes = Math.floor((seconds % 3600) / 60)
-  var secs = seconds % 60
-  function unit(count, word) {
-    return count + " " + (count === 1 ? word : word + "S")
-  }
-  if (hours > 0 && minutes > 0) return unit(hours, "HOUR") + " " + unit(minutes, "MINUTE")
-  if (hours > 0) return unit(hours, "HOUR")
-  if (minutes > 0 && secs > 0) return unit(minutes, "MINUTE") + " " + unit(secs, "SECOND")
-  if (minutes > 0) return unit(minutes, "MINUTE")
-  return unit(secs, "SECOND")
-}
-
 function formatPerDay(total, days) {
   if (!days) return "0m/day"
   return formatDuration(Math.round(total / days)) + "/day"
@@ -146,7 +130,7 @@ function rangeSummary(log, keys) {
 }
 
 function weekdayLetter(key) {
-  return "SMTWTFS".charAt(parseYmd(key).getDay())
+  return ["Su", "M", "T", "W", "T", "F", "Sa"][parseYmd(key).getDay()]
 }
 
 function weekdayShort(key) {

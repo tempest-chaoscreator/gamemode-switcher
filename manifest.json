@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "tempest.gamemode",
   "name": "Game Mode",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "author": "Tempest",
   "license": "MIT",
   "homepage": "https://github.com/tempest-chaoscreator/gamemode-switcher",
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Game Mode",
-    "description": "Gamepad chip in the bar. Click to open it, right-click to enter or leave Game Mode.",
+    "description": "Gamepad chip in the bar. Click to open or close it, right-click to enter or leave Game Mode.",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right",
