@@ -33,6 +33,19 @@ BarWidget {
   readonly property string iconOff: "\uDB83\uDEB7"
   readonly property string icon: root.gameModeActive ? root.iconOn : root.iconOff
 
+  // The bar fits a glyph's long side into iconSize. This mark is wider than
+  // it is tall, so that fit leaves it short of the icons beside it. Both
+  // states are drawn one pixel past iconSize: the scaled outline lands a
+  // pixel short of its tight box, and that extra pixel puts the ink on the
+  // same rows as the icons beside it. The slot keeps the same side pad as a
+  // square icon, using the wider of the two.
+  readonly property real glyphInk: Style.bar.iconSize + 1
+  readonly property real glyphPaintedWidth: root.glyphInk * Math.max(
+    iconOnInk.tightBoundingRect.width / Math.max(1, iconOnInk.tightBoundingRect.height),
+    iconOffInk.tightBoundingRect.width / Math.max(1, iconOffInk.tightBoundingRect.height))
+  readonly property real glyphPad: Math.max(0, (Style.bar.iconSlot - Style.bar.iconSize) / 2)
+  readonly property real glyphSlot: Math.max(Style.bar.iconSlot, Math.ceil(glyphPaintedWidth + glyphPad * 2))
+
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
   readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
 
@@ -224,11 +237,34 @@ BarWidget {
     function toggleMode(): void { root.toggleGameMode() }
   }
 
+  TextMetrics {
+    id: iconOnInk
+    font.family: button.fontFamily
+    font.pixelSize: Style.bar.iconFont * 100
+    text: root.iconOn
+  }
+
+  TextMetrics {
+    id: iconOffInk
+    font.family: button.fontFamily
+    font.pixelSize: Style.bar.iconFont * 100
+    text: root.iconOff
+  }
+
+  // An empty component keeps the button in the bar. The mark is drawn beside
+  // it, height-fitted, because the button's own glyph would shrink the long side.
+  Component {
+    id: glyphShell
+    Item {}
+  }
+
   BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.icon
+    text: ""
+    iconComponent: glyphShell
+    slotSize: root.bar && root.bar.vertical ? Style.bar.iconSlot : root.glyphSlot
     active: root.gameModeActive
     activeColor: Color.accent
     tooltipText: (root.opened ? "Click to close" : "Click to open")
@@ -242,6 +278,34 @@ BarWidget {
         return
       }
       root.toggle()
+    }
+  }
+
+  Item {
+    // Drawn one pixel below center. The scaled outline otherwise sits
+    // one pixel above the square icons beside it.
+    x: button.x + (button.width - width) / 2
+    y: button.y + (button.height - height) / 2 + 1
+    width: face.box
+    height: face.box
+    scale: button.pressScale
+
+    OpticalGlyph {
+      id: face
+      // Long side of the ink once it is glyphInk tall. The glyph scales to
+      // that, so the height matches the icons beside it.
+      readonly property real box: root.glyphInk * Math.max(tightWidth, tightHeight) / Math.max(1, tightHeight)
+      width: box
+      height: box
+      text: root.icon
+      fontFamily: button.fontFamily
+      fontSize: Style.bar.iconFont
+      paintedSize: box
+      color: root.gameModeActive ? Color.accent : button.foreground
+
+      Behavior on color {
+        ColorAnimation { duration: Style.duration(160) }
+      }
     }
   }
 }
