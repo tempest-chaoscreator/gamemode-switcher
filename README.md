@@ -30,7 +30,7 @@ Super+Alt+G is the only Game Mode chord. The key lock's copy of that chord has n
 
 Entering Game Mode shows a bottom-center alert, in the same place as the microphone mute alert. Leaving shows the matching alert. Do-not-disturb is already on, so this is not a desktop notification.
 
-The chip uses `nf-md-microsoft_xbox_controller` in the theme accent while Game Mode is on, and `nf-md-microsoft_xbox_controller_off` while it is off.
+The bar, the alert, and the chip use `nf-md-gamepad_variant` in the theme accent while Game Mode is on, and `nf-md-gamepad_variant_outline` while it is off.
 
 ## Play time
 

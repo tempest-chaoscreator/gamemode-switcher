@@ -192,8 +192,8 @@ Panel {
           iconComponent: Component {
             Text {
               textFormat: Text.PlainText
-              // nf-md-microsoft_xbox_controller / _off
-              text: root.gameModeActive ? "󰖺" : "󰖻"
+              // nf-md-gamepad_variant / nf-md-gamepad_variant_outline
+              text: root.gameModeActive ? "\uF0297" : "\uF0EB7"
               color: root.gameModeActive ? Color.accent : root.foreground
               font.pixelSize: Style.font.display
               font.family: root.fontFamily

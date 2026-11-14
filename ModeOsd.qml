@@ -13,9 +13,9 @@ Item {
   property bool opened: false
   property bool active: false
 
-  // nf-md-microsoft_xbox_controller U+F05BA, nf-md-microsoft_xbox_controller_off U+F05BB
-  readonly property string iconOn: "󰖺"
-  readonly property string iconOff: "󰖻"
+  // nf-md-gamepad_variant U+F0297, nf-md-gamepad_variant_outline U+F0EB7
+  readonly property string iconOn: "\uF0297"
+  readonly property string iconOff: "\uF0EB7"
   readonly property string icon: root.active ? root.iconOn : root.iconOff
   readonly property string message: root.active ? "Game Mode on" : "Game Mode off"
   readonly property color iconColor: root.active ? Color.accent : Color.popups.text
