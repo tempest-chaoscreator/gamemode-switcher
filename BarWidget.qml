@@ -29,8 +29,8 @@ BarWidget {
   property bool osdArmed: false
 
   // nf-md-gamepad_variant U+F0297, nf-md-gamepad_variant_outline U+F0EB7
-  readonly property string iconOn: "\uF0297"
-  readonly property string iconOff: "\uF0EB7"
+  readonly property string iconOn: "\uDB80\uDE97"
+  readonly property string iconOff: "\uDB83\uDEB7"
   readonly property string icon: root.gameModeActive ? root.iconOn : root.iconOff
 
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false

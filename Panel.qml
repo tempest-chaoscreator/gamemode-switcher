@@ -192,8 +192,8 @@ Panel {
           iconComponent: Component {
             Text {
               textFormat: Text.PlainText
-              // nf-md-gamepad_variant / nf-md-gamepad_variant_outline
-              text: root.gameModeActive ? "\uF0297" : "\uF0EB7"
+              // nf-md-gamepad_variant U+F0297 / nf-md-gamepad_variant_outline U+F0EB7
+              text: root.gameModeActive ? "\uDB80\uDE97" : "\uDB83\uDEB7"
               color: root.gameModeActive ? Color.accent : root.foreground
               font.pixelSize: Style.font.display
               font.family: root.fontFamily
